@@ -1,0 +1,38 @@
+# 02 Architecture
+
+Diagrams: docs/diagrams/agent-architecture.png, system-design.png, harness-architecture.png, control-flow.png.
+
+## Processes on the host PC
+The app runs as the signed-in user. It never asks for admin rights, installs no Windows service and adds no startup entry.
+
+| # | Process | Inputs | Outputs | Boundary |
+|---|---------|--------|---------|----------|
+| 1 | Desktop app (Tauri + React) | Clicks, approvals, settings | Commands to the engine | No file system or shell permissions. Talks only to the engine on 127.0.0.1 with a per-launch token |
+| 2 | Engine (Python, LangGraph) | Commands, tool results, model replies | Plan, progress events, journal | Cannot write to Downloads |
+| 3 | Ollama (external install) | Prompt and previews | Structured plan lines | localhost only |
+| 4 | MCP tool server (child of the engine, stdio) | Tool calls | Metadata, previews, rules | Read-only. Root fixed to Downloads |
+| 5 | Executor (child of the engine) | An approved plan id | Moves, renames, quarantines, results | The only writer. Downloads and Downloads\_Quarantine only. No delete, no overwrite |
+
+Other components:
+- Windows OCR: built in, offline. Turns images and scans into text.
+- SQLite at %LOCALAPPDATA%\Triage: journal, plans, rules, LangGraph checkpoints.
+- Quarantine at Downloads\_Quarantine. It sits on the same drive, so moves are instant renames.
+- Cloud model: off by default. A paid key is the only switch, and only previews are sent.
+
+## Harness engine
+- Orchestrator: a LangGraph state graph with six nodes in a fixed order: scan, classify, validate, approve (interrupt), apply, then done or undo.
+- Only the classify node calls the LLM. Inside it is a bounded agent loop: the model asks for a tool, pre-call guards run, the tool runs, post-call guards run, and the result goes back to the model.
+- Guard pipeline: see docs/03-harness-spec.md.
+- Services used by every node: policy (versioned), detectors, budget meter, checkpointer, journal writer, memory store.
+
+## Allowed dependencies
+Engine: langgraph, langchain-core, langchain-ollama, langchain-mcp-adapters, mcp, a SQLite checkpointer for LangGraph, a Windows OCR binding, pytest.
+App: tauri 2, react, typescript.
+Anything else needs approval. Record it in docs/04-decisions.md.
+
+## Model
+- Default: Qwen3.5 4B on Ollama, local and free.
+- Hard scans: Qwen3-VL 8B, only on machines with 16 GB of RAM or a 6 GB GPU.
+- Low-end machines: Qwen3.5 2B or rule-only mode.
+- Optional: a paid cloud API through the model gateway.
+- Never: the free Gemini tier with real files. Its terms allow training on the data and human review.

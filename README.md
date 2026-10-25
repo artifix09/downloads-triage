@@ -1,0 +1,22 @@
+# Downloads Triage Agent
+
+A Windows desktop app that sorts a person's Downloads folder. An LLM agent proposes a
+plan, the person approves it, and a separate executor with no LLM carries it out.
+Every action is journaled, and every action can be undone.
+
+The design in `docs/` is the source of truth. Start with [CLAUDE.md](CLAUDE.md), which
+gives the reading order, the non-negotiable safety rules and the stack.
+
+| Doc | What it holds |
+|-----|---------------|
+| [docs/01-product-and-scope.md](docs/01-product-and-scope.md) | Problem, users, scope, categories, actions |
+| [docs/02-architecture.md](docs/02-architecture.md) | The five processes, boundaries, allowed dependencies, model choice |
+| [docs/03-harness-spec.md](docs/03-harness-spec.md) | The four tools, guards G1 to G11, control flow, journal, undo, memory |
+| [docs/04-decisions.md](docs/04-decisions.md) | Decisions D1 to D10, with reasons |
+| [docs/05-milestones.md](docs/05-milestones.md) | Milestones M0 to M9 and their acceptance checks |
+| [docs/06-testing.md](docs/06-testing.md) | The 500-file fixture, the answer key, the pass marks |
+| [docs/07-progress.md](docs/07-progress.md) | Where the last session stopped |
+| [docs/08-review.md](docs/08-review.md) | The milestone report format and how it is judged |
+| [docs/diagrams/](docs/diagrams/) | System design, agent architecture, harness architecture, control flow, development loop |
+
+No code has been written yet. The current milestone is M0.

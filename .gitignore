@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Tauri
+node_modules/
+app/dist/
+app/src-tauri/target/
+
+# Local data: journal, plans, rules, checkpoints
+*.sqlite
+*.sqlite3
+*.db
+
+# Generated test fixtures (never commit; they are rebuilt from a seed)
+evals/fixtures/
+.tmp/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Secrets (the cloud model switch is off by default; a key must never be committed)
+.env
+.env.*
