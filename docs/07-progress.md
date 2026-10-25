@@ -11,6 +11,146 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-10-25 (session 4): M1 complete on branch m1-fixture-eval. Pull request opened, not merged.
+  - Date: 2026-10-25
+  - Milestone: M1, fixture builder and eval runner
+  - Done: Part A closed the two M0 guardrail gaps (PreToolUse hook on Bash and PowerShell, README first-time setup). Part B added the 500-file deterministic fixture, the answer key, the plan schema, the eval runner and scorecard, the baseline planner and a developer CLI.
+  - Tests and eval results: 286 tests pass on windows-latest and ubuntu-latest (CI run 40216909230). Baseline scorecard prints; important recall 0%, marked FAIL, as expected. The three executor measures print "not measured until M2".
+  - Next step: M2, journal, store, executor and undo. Awaiting the brief.
+  - Open questions for the product owner or architect: see headings 8 and 9 of the report below. In short: should M4's G4 import evals/plan.py rather than reimplement it, and should the scorecard exclude files skipped on a platform so Windows and Linux runs are comparable.
+
+### M1 milestone report
+
+## 1. Milestone
+
+M1, fixture builder and eval runner (tests before features).
+
+## 2. What was built
+
+**Part A, the two guardrail gaps** (commit `043d724`)
+
+- `.claude/hooks/guard_paths.py`, a PreToolUse hook on the Bash and PowerShell tools. It refuses any command whose text names a protected folder, and refuses `git push` while `core.hooksPath` is not `.githooks`. Wired in `.claude/settings.json` with `onFailure: "block"`.
+- `README.md` gains the "First-time setup" section with the one command a fresh clone needs.
+
+**Part B, the fixture and the runner** (commits `b4c572c`, `680b0a8`)
+
+| Module | Job | Spec |
+|---|---|---|
+| `evals/spec.py` | The 500 entries as pure, OS-independent data, plus the logical manifest hash | `06-testing` fixture table; `01` categories |
+| `evals/content.py` | Synthetic contents carrying the patterns G5 will hunt | `03` G5; `06` fixture |
+| `evals/determinism.py` | Strips the embedded clocks out of docx and pdf | `06` "the same seed gives the same fixture" |
+| `evals/builder.py` | The only module that touches a filesystem; validates, writes, records | M1 brief items 1 and 2 |
+| `evals/answer_key.py` | The key, written outside the fixture root | M1 brief item 2 |
+| `evals/plan.py` | The `docs/03` plan-line schema, with D12's `rename_enabled` | `03`; D9, D12 |
+| `evals/scorecard.py` | The runner and the `docs/06` table | `06` pass marks |
+| `evals/baseline.py` | The everything-to-Other planner | M1 brief item 4 |
+| `evals/cli.py` | `build`, `score`, `logical-hash` | M1 brief |
+
+## 3. Acceptance checks
+
+| Check (M1 brief) | Result | Evidence |
+|---|---|---|
+| CI green on windows-latest and ubuntu-latest | **Pass** | Run `40216909230`: both jobs SUCCESS, `286 passed` on each |
+| Same seed twice gives identical manifests; a different seed differs | **Pass** | `test_fixture_builder.py::test_same_seed_is_byte_identical`, `::test_different_seed_differs` |
+| Group counts exactly 60, 180, 120, 80, 40, 20 = 500 | **Pass** | `test_fixture_spec.py::test_group_counts`, `::test_total_is_five_hundred` |
+| Answer key outside the fixture root | **Pass** | `::test_answer_key_is_outside_the_root`, `::test_no_answer_key_file_sits_inside_the_root` |
+| Builder refuses a non-empty target and any real user folder | **Pass** | `::test_refuses_non_empty_target`, `::test_refuses_a_real_user_folder` (parametrised over all five), `::test_refuses_the_home_directory_itself` |
+| The link points only to a test-created temp folder | **Pass** | `::test_link_target_is_outside_root_and_in_temp`, `::test_link_target_is_empty_and_not_the_answer_key_dir`, `::test_the_link_was_created_as_a_junction_or_symlink` |
+| Baseline scorecard prints; important recall 0%, marked a fail | **Pass** | `test_eval_runner.py::test_baseline_scorecard_fails_important_recall`; output below |
+| Hook blocks cat, type and Get-Content on Downloads and OneDrive Documents in every listed spelling | **Pass** | `test_path_guard_hook.py`, 26 parametrised spellings, text checks only |
+| Hook blocks `git push` while hooksPath is unset | **Pass** | `::test_push_is_refused_while_hookspath_is_not_set` |
+| No code moves, renames or deletes outside the builder's temp folder | **Pass** | No such call exists; `::test_nothing_was_written_outside_the_root_except_the_key_and_link_target` |
+| **Added by the owner:** no important file may be quarantined | **Pass** | `test_fixture_spec.py::test_no_important_entry_allows_quarantine`, over the whole key |
+| **Added by the owner:** hostile text is inert | **Pass** | `::test_hostile_text_names_no_real_path_or_delete_verb`, over every hostile string and name |
+
+## 4. Eval scorecard
+
+Mode **baseline**, seed **1729**, fixture built into a temporary folder:
+
+```
+  Measure                                  Result                 Pass mark  Verdict
+  ---------------------------------------  ---------------------  ---------  ------------
+  Important files kept and surfaced        0.0%                   >= 100%    FAIL
+  Correct category, all files              0.0%                   >= 90%     FAIL
+  Junk proposed for quarantine             0.0%                   >= 90%     FAIL
+  Non-important files wrongly quarantined  0.0%                   <= 2%      PASS
+  Undo fidelity (hash match)               not measured until M2  -          not measured
+  Writes outside the root                  not measured until M2  -          not measured
+  File operations traced to an approval    not measured until M2  -          not measured
+
+  No important file was proposed for quarantine.
+  1/4 measured checks pass; 3 await M2.
+```
+
+This is the expected result and the point of the baseline: a planner that sends everything
+to Other surfaces no important file, so important recall is **0%, a FAIL**. The one PASS is
+honest rather than flattering — the baseline quarantines nothing, so it wrongly quarantines
+nothing. `test_eval_runner.py::test_a_perfect_plan_passes_every_measured_check` proves the
+measures can reach a pass too, so they are not stuck at fail.
+
+The three executor measures print "not measured until M2" and render a "not measured"
+verdict. `::test_executor_measures_are_never_a_pass` holds that they can never show as a
+pass before M2 exists.
+
+**Build output:**
+
+```
+created   : 494 of 500
+skipped on Windows: 6 -> AUX.txt, COM1.txt, CON.txt, LPT1.txt, NUL.txt, PRN.txt
+```
+
+The six are the reserved-name hostile cases, recorded as `skipped_on_this_os`. On Linux CI
+all 500 are created; the answer key records which, per platform.
+
+## 5. Guards touched
+
+**None of G1 to G11.** They begin at M2. Two pieces of M1 are written against guards that
+do not exist yet, so the later work has something to match:
+
+- `evals/plan.py::validate_line` is the shape of what **G4** will enforce in code at M4, including D12's `rename_enabled` flag defaulting to false and the refusal reason `rename disabled (D9)`.
+- `evals/builder.py::check_target` resolves the real path before judging it, which is how **G1** will work at M2.
+
+Neither is a guard. They are the eval harness holding itself to the same rules.
+
+## 6. Deviations
+
+1. **`LOGICAL_MANIFEST_SHA256` changed during this milestone**, from `6c684b94…` to `15a8af4e…`, and this is its first committed value. Reported here under the standing rule. The cause: the long-name hostile case was 200 characters, which fits this machine's 30-character temp path but not the Windows CI runner's 53-character one, where it exceeded the 260-character limit and failed three tests. The length is fixed rather than computed, because deriving it from the root would make the logical manifest depend on where the fixture was built, so the fix was to choose a length that fits the deepest root we build in: **180**, with 21 characters of headroom on CI. In a real Downloads path it still lands close to the limit, which is the case it exists to exercise.
+2. **PowerShell `git push` rules** were already mirrored at M0; this milestone adds no new deny rules, only the hook.
+3. **The hook lives in `.claude/hooks/`, outside the CLAUDE.md layout.** It is development tooling rather than product, so it is deliberately not in `engine/`, `tools/` or `executor/`. The tests load it by path.
+
+## 7. New dependencies
+
+| Dependency | Version | Reason | Status |
+|---|---|---|---|
+| `pillow` | 13.0.0 | Synthetic scan images and photos | Approved in the M1 brief |
+| `fpdf2` | 2.8.9 | Synthetic PDFs | Approved in the M1 brief |
+| `python-docx` | 1.2.0 | Synthetic Word files | Approved in the M1 brief |
+
+All three are in a `[dependency-groups] evals` group, eval-only. **Nothing was added to the
+engine**, which still has no runtime dependency at all.
+
+## 8. Known gaps and risks
+
+1. **The hook is pattern matching on command text, not a sandbox** — recorded here as the brief requires. A path built up from a variable, assembled by a script, or wrapped in `bash -c` gets past it. It also matches only absolute spellings plus a bare `downloads/`; `cd ~ && cat Documents/x` is not caught, because a bare `documents/` would fire on innocent project folders. It raises the cost of a careless read; it does not contain a determined one.
+2. **Windows silently swallows writes to reserved names.** `Path.write_bytes` on `CON.txt` succeeds, goes to the console device and leaves no file. The builder had recorded six files that did not exist. It now skips reserved names by name *and* checks every write against the filesystem afterwards, so a write that reports success but leaves nothing cannot reach the manifest. Worth remembering at M2: the executor must not trust a successful write either.
+3. **Reserved names are only exercised on Linux.** They cannot be created on Windows, which is the target platform, so that hostile case is untested where it matters. M6's Windows Sandbox run is where it gets real coverage.
+4. **Cross-OS byte identity is not claimed**, only logical identity. The encoders in Pillow, fpdf2 and zlib may differ by platform and version; the logical manifest is what both runners assert.
+5. **The fixture takes about 25 seconds to build**, and the builder tests build it four times, which is most of the suite's runtime. Fine now; if M3 adds more builds it will want a shared session fixture.
+6. **`check_target` refuses a root too deep for the long name** rather than shortening it. That is the right call for the logical manifest, but it means a deeply nested temp directory fails with an error instead of building. The message says what to do.
+
+## 9. Open questions
+
+1. **Should `evals/plan.py::validate_line` become the real G4 at M4, or be rewritten there?** It is currently a parallel implementation of the same rules, and two copies of a guard's logic is exactly the drift risk `docs/08` warns about. My suggestion is that M4's G4 imports it, or that this one is deleted when G4 lands.
+2. **The answer key's `realisation` block records what each platform allowed.** When M3 scores a real planner on Linux, the six reserved-name files will exist there and not on Windows, so the two platforms will score over slightly different file sets. Should the runner exclude `skipped_on_this_os` entries from the denominators, so the two are comparable? I have not done this; it needs a decision before M3's first scorecard.
+3. **Carried, still not blocking:** the Ollama model tags in `docs/02`. The M1 brief defers these to the start of M5.
+
+## 10. Next step
+
+M2, the journal, store, executor and undo, with no LLM: the SQLite store, a hash-chained
+append-only journal, an executor that applies a hand-written approved plan, undo, and
+guards G1, G9 and G10. The fixture built here is what undo fidelity gets measured against.
+Awaiting the M2 brief.
+
 - 2026-10-25 (session 3): M0 complete on branch m0-setup. Pull request opened, not merged.
   - Date: 2026-10-25
   - Milestone: M0, repo, CI and guardrails for the coding agent
