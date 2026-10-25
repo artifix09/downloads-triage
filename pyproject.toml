@@ -6,7 +6,14 @@ requires-python = "==3.12.*"
 dependencies = []
 
 [dependency-groups]
-dev = ["pytest>=8.3.0"]
+# Eval-only. These generate the synthetic fixture files and are never imported
+# by the engine, the tools or the executor. Approved in the M1 brief.
+evals = [
+    "pillow>=11.0.0",
+    "fpdf2>=2.8.0",
+    "python-docx>=1.1.0",
+]
+dev = ["pytest>=8.3.0", { include-group = "evals" }]
 
 # Nothing here is built or installed. The packages named in CLAUDE.md (engine,
 # tools, executor, evals) are imported from the repository root instead.
