@@ -3,8 +3,8 @@
 ## Tools (MCP server; the agent sees only these four)
 | Tool | Input | Output | Limits |
 |------|-------|--------|--------|
-| scan_folder | page number (the root is fixed; no path argument) | Per file: id, name, size, type, created and modified dates, hash, download source if recorded | Read-only. 200 files per page, 5,000 per run. Skips partial downloads and files modified in the last 10 minutes |
-| peek_file | file id | Up to 2,000 characters of text, OCR text, image caption, page count | Read-only. Output labelled as untrusted. 60 peeks per run |
+| scan_folder | page number (the root is fixed; no path argument) | Per file: id, name, size, type, created and modified dates, hash, download source if recorded | Read-only. Reads a page of the scan already stored by node 1; it never rescans the disk. Each page is one call (D11). 200 files per page, 5,000 per run. Only the files directly in the Downloads root: not recursive, sub-folders are never entered, and the folders the app created (the category folders and _Quarantine) are always skipped (D13). Skips partial downloads and files modified in the last 10 minutes |
+| peek_file | a batch of 1 to 10 file ids | Per file: up to 2,000 characters of text, OCR text, image caption, page count | Read-only. Output labelled as untrusted. 60 files per run, counted in files and not in calls, so 60 previews fit in 6 calls (D11) |
 | read_rules | none | The person's saved rules and keep list | Read-only |
 | propose_plan | Plan lines: file id, action, category, new name (optional), reason, rule id, confidence | Accepted plan id, or the refused lines with their guard ids | Writes only to the plan store. At most 2 calls per round |
 
@@ -13,8 +13,8 @@ Executor operations (move, rename, quarantine, restore) are not tools. The agent
 ## Guards (code, not prompt)
 - G1 Scope lock: resolve the real path, following links and junctions. Refuse anything outside Downloads.
 - G2 Tool allowlist: only the four tools above.
-- G3 Budgets: 40 tool calls, 10 minutes and a token budget per run.
-- G4 Plan schema: allowed actions and categories only, a file id from this scan, and a reason plus a rule id on every line.
+- G3 Budgets: 40 tool calls, 10 minutes and a token budget per run. The 40 counts only the tool calls the model makes inside the classify node. The scan in node 1 is harness code and does not count against it (D11).
+- G4 Plan schema: allowed actions and categories only, a file id from this scan, and a reason plus a rule id on every line. Renaming is built but disabled: the schema keeps the rename and move-and-rename actions, and the policy flag rename_enabled defaults to false. While it is off, G4 refuses any line that renames, with the reason "rename disabled (D9)". The executor still supports moving a file to a target name, because G10 needs it to add a number on a name clash; that path is tested at M2 (D12).
 - G5 Important floor: detectors (CNIC and passport patterns, IBAN and account numbers, bank, FBR tax, degree, contract and medical keywords) run before the LLM. A flagged file can never be quarantined.
 - G6 Low confidence: a line under 0.7 goes to Needs your look, not Quarantine.
 - G7 Volume check: quarantining more than 30% of files, or more than 2 GB, needs a second confirmation.

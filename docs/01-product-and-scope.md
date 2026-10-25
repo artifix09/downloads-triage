@@ -8,10 +8,12 @@ People's Downloads folders become a junkyard. Important files such as ID card (C
 - Later: technical users through a CLI on the same engine, and small businesses and IT teams through policy packs.
 
 ## Scope (one sentence)
-The agent sorts and surfaces files in one person's Downloads folder on Windows. It never deletes, never runs commands, never reads or writes outside Downloads, and never acts without an approved plan.
+The agent sorts and surfaces the files lying directly in one person's Downloads folder on Windows. It never deletes, never runs commands, never reads or writes outside Downloads, and never acts without an approved plan.
+
+The scan is not recursive (D13). Only the loose files in the Downloads root are considered. Sub-folders are never entered and never moved; they are listed in the summary as "folders left as they are". The folders the app itself creates, the category folders and _Quarantine, are recorded when they are created and are always skipped, so a second run sees only new loose files.
 
 ## Out of scope for version 1
-Other folders, cloud drives, uninstalling apps, disk cleanup, background or scheduled runs, reading whole files (previews only), any network action apart from the model call.
+Other folders, cloud drives, sub-folders of Downloads and their contents, uninstalling apps, disk cleanup, background or scheduled runs, reading whole files (previews only), any network action apart from the model call.
 
 ## Categories
 Important (with sub-folders Identity, Finance, Education, Legal, Medical, Work), Documents, Images, Video and Audio, Installers, Archives, Other, Needs your look, Quarantine.
