@@ -28,6 +28,9 @@ Read these before any task, in this order:
 - If the spec is unclear or seems wrong, stop and write the question in docs/07-progress.md. Do not guess on safety rules.
 - At the end of every session, update docs/07-progress.md with what was done, what is next, and any open questions.
 - At the end of every milestone, write the report in docs/08-review.md format in the pull request description. The project manager reviews every report against the evidence. Unsupported claims are treated as failures.
+- End every commit message with this trailer, and no other co-author line:
+  Co-Authored-By: farooqhoti52 <farooqhoti52@gmail.com>
+- Never force push, and never push to main. Both are denied in .claude/settings.json and refused by .githooks/pre-push. If a commit already pushed to a branch needs changing, add a new commit instead of rewriting history.
 
 ## Stack
 Engine: Python 3.12, uv, LangGraph, LangChain (model and MCP adapters only), MCP Python SDK (stdio), SQLite, Ollama (Qwen3.5 4B), Windows OCR.

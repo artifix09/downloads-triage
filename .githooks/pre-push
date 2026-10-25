@@ -1,0 +1,27 @@
+#!/bin/sh
+# Refuse any push to main. Second layer behind the deny rules in
+# .claude/settings.json, which are pattern rules and so can be spelled around.
+# This one inspects the refs git is actually about to send, so it catches
+# HEAD:main, -u origin main, a bare push while HEAD is main, and a push from
+# any tool, not just the ones a pattern matches.
+#
+# Enable it in a fresh clone with:
+#   git config core.hooksPath .githooks
+#
+# The coding agent opens pull requests and never merges them (CLAUDE.md), so it
+# has no reason to write to main. A person who needs to can pass --no-verify.
+
+protected="refs/heads/main"
+
+# git feeds one line per ref on stdin: <local ref> <local sha> <remote ref> <remote sha>
+while read -r local_ref local_sha remote_ref remote_sha; do
+	[ -z "$remote_ref" ] && continue
+	if [ "$remote_ref" = "$protected" ]; then
+		echo "pre-push: refusing to push to main." >&2
+		echo "  attempted: $local_ref -> $remote_ref" >&2
+		echo "  One branch and one pull request per milestone; main moves by merge only." >&2
+		exit 1
+	fi
+done
+
+exit 0
