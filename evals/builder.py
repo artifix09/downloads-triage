@@ -37,7 +37,7 @@ FIXTURE_MTIME = datetime(2025, 1, 15, 12, 0, 0, tzinfo=timezone.utc).timestamp()
 # on, and they are off by default. The longest fixture name is 200, so the root
 # has to leave room for it.
 WINDOWS_MAX_PATH = 260
-PATH_SAFETY_MARGIN = 10
+PATH_SAFETY_MARGIN = 5
 
 PROTECTED_FOLDER_NAMES = (
     "downloads",

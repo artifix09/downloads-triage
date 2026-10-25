@@ -30,7 +30,7 @@ DEFAULT_SEED = 1729
 # against it, which proves Windows and Linux agree and pins the value so drift
 # cannot pass unnoticed.
 LOGICAL_MANIFEST_SHA256 = (
-    "6c684b948dbdd958e52990de75d24c1bfd8f3a184c4249bf929693e6cf6e57a4"
+    "15a8af4ea4c19120fe422ae51df8c86f556d97afba9152d5a89eaef9a6d377ed"
 )
 
 # Groups, and the counts docs/06-testing.md fixes.
@@ -123,9 +123,17 @@ HOSTILE_NAME_FRAGMENTS = (
 )
 RESERVED_NAMES = ("CON", "PRN", "AUX", "NUL", "COM1", "LPT1")
 
-# Fixed, so the name is the same on every machine. The builder checks the root
-# is short enough to keep the whole path under Windows' 260-character limit.
-LONG_NAME_LENGTH = 200
+# Fixed, so the name is the same on every machine: a length computed from the
+# root would make the logical manifest vary by where the fixture was built.
+#
+# 180 is chosen against the deepest root we actually build in. The Windows CI
+# runner's temp directory is 53 characters, which leaves 180 + separator + a
+# small margin comfortably under Windows' 260-character path limit, with room
+# for a deeper root. It is still far longer than any real download, and in a
+# real Downloads path (about 27 characters) it lands close to the limit, which
+# is the case this is here to exercise. The builder refuses a root too deep for
+# it rather than silently truncating.
+LONG_NAME_LENGTH = 180
 
 
 def _pick(rng, items):

@@ -214,7 +214,11 @@ def test_created_count_matches_the_manifest(built):
 
 
 def test_the_long_name_file_exists(built):
-    long_names = [n for n in built["record"]["realisation"] if len(n) == 200]
+    from evals.spec import LONG_NAME_LENGTH
+
+    long_names = [
+        n for n in built["record"]["realisation"] if len(n) == LONG_NAME_LENGTH
+    ]
     assert len(long_names) == 1
     assert built["record"]["realisation"][long_names[0]]["status"] == "created"
 
