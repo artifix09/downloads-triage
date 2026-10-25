@@ -1,0 +1,18 @@
+[project]
+name = "downloads-triage"
+version = "0.0.0"
+description = "A Windows desktop app that sorts a person's Downloads folder, with an approved plan and an undo."
+requires-python = "==3.12.*"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8.3.0"]
+
+# Nothing here is built or installed. The packages named in CLAUDE.md (engine,
+# tools, executor, evals) are imported from the repository root instead.
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
