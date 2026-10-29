@@ -11,6 +11,263 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-10-29 (session 5): M2 complete on branch m2-executor. Pull request opened, not merged.
+  - Date: 2026-10-29
+  - Milestone: M2, store, journal, executor and undo (no LLM)
+  - Done: Part A recorded D14 and D15 and amended the brief's G1 section. Part B built the SQLite store, the hash-chained append-only journal with a stored head, the G1 path gate, the engine's category layout, the executor's three operations, apply with its approval checks and stop conditions, undo, crash recovery driven by a real process kill, the oracle plan, the evidence gatherer, D15's denominators and the three executor rows of the scorecard, and the AST write-boundary scan.
+  - Tests and eval results: 591 pass and 2 skip on windows-latest and ubuntu-latest (CI run 40938914033). The oracle run scores 7/7 on the full scorecard: undo fidelity 100%, writes outside the root 0, operations traced to an approval 100%. The baseline is unchanged, with important recall still 0% and marked FAIL.
+  - Next step: M3, the scanner, the detectors and the rule-only planner. Awaiting the brief.
+  - Open questions for the product owner or architect: see headings 8 and 9 of the report below. In short: should the executor keep refusing renaming lines once G4 owns that rule at M4, and should the fixture's long-name case be sized against the category folders rather than the bare root.
+
+### M2 milestone report
+
+## 1. Milestone
+
+M2, store, journal, executor and undo, with no LLM.
+
+## 2. What was built
+
+**Part A, the decisions** (commit `f86e390`)
+
+- D14 and D15 recorded in `docs/04-decisions.md`, verbatim from the architect's handoff copy.
+- D11 to D13 kept the repo's fuller wording. The handoff copy had shortened them, dropping "that path is tested at M2" (D12) and "a second run therefore sees only new loose files" (D13). The architect confirmed the fuller text is correct.
+- `docs/briefs/M2-brief.md` amended: G1 becomes one path gate with four reason codes, and the acceptance checks carry the owner's four plan-approval changes. The text was transcribed from the owner's instruction, not supplied by the kit.
+- `evals/plan.py` carries the "temporary, deleted at M4 (D14)" note.
+
+**Part B, the milestone**
+
+| Module | Job | Spec |
+|---|---|---|
+| `engine/store.py` | Runs, plans, plan lines, approvals, journal, quarantine dates. WAL and a full sync on commit | brief 1; `03` journal |
+| `engine/journal.py` | Append-only hash chain, the stored head, `verify_chain` | brief 2; `03` journal |
+| `engine/paths.py` | **G1**, one path gate, four reason codes | `03` G1; brief 5 |
+| `engine/layout.py` | The category folders, one copy for M3 to reuse | `01` categories |
+| `executor/operations.py` | move, quarantine, restore, with **G9** and **G10** | brief 4, 5, 6 |
+| `executor/apply.py` | Approval checks, the two stop conditions | brief 3; `03` control flow |
+| `executor/undo.py` | Whole run and single lines, backwards through the journal | brief 7; `03` undo |
+| `executor/recovery.py` | Pending intents, Finish and Undo after a crash | brief 8 |
+| `executor/fault.py` | The test-only switch, which announces itself | brief 8, 9 |
+| `evals/oracle.py` | The answer key as a plan, to drive the executor | brief 10 |
+| `evals/evidence.py` | The three executor measures, gathered from the run | brief 10; `06` pass marks |
+| `evals/scorecard.py` | D15's denominators and the three new rows | D15; `06` |
+| `evals/cli.py` | `oracle`, `apply`, `undo`, `recover`, measured `score` | brief, independent rerun |
+
+## 3. Acceptance checks
+
+| Check (M2 brief) | Result | Evidence |
+|---|---|---|
+| CI green on windows-latest and ubuntu-latest | **Pass** | Run `40938914033`: both jobs SUCCESS, `591 passed, 2 skipped` on each |
+| Oracle plan applied then undone restores 100%: same names, same places, every sha256 matching the manifest | **Pass** | `test_oracle_run.py::test_undo_restored_every_file_with_a_matching_hash`; the CLI run below shows 493 restored, 0 left alone, fidelity 100% |
+| Single-line undo restores just that file | **Pass** | `test_undo.py::test_a_single_file_undo_restores_only_that_file` |
+| Each of G1's four reason codes refused and journaled with G1 | **Pass** | `test_path_gate.py` (38 tests); `test_executor_operations.py::test_every_g1_refusal_is_journaled_under_g1`; `test_oracle_run.py::test_every_refusal_is_journaled_under_g1` |
+| The fixture's 180-character file is filed normally | **Pass** | `test_path_gate.py::test_the_fixtures_long_name_is_filed_normally`; `test_oracle_run.py::test_the_long_name_file_was_filed_and_not_refused` |
+| Writes outside the root are 0, by a before-and-after snapshot of the fixture's parent folder | **Pass** | `test_oracle_run.py::test_no_write_landed_outside_the_root_during_apply` and `::test_no_write_landed_outside_the_root_during_undo`; `::test_the_link_target_folder_is_still_empty`; the scorecard row below |
+| A plan with no approval, and an approved plan edited afterwards, both refused | **Pass** | `test_approval.py::test_a_plan_with_no_approval_is_refused`, `::test_a_plan_edited_after_approval_is_refused`, `::test_nothing_moves_without_an_approval` |
+| A plan where only the target changed is refused (owner, 2026-10-29) | **Pass** | `test_approval.py::test_a_plan_whose_target_alone_changed_is_refused`, and `::test_a_plan_whose_expected_hash_alone_changed_is_refused` |
+| `verify_chain()` catches an edited, a deleted, a reordered and a truncated-tail entry | **Pass** | `test_journal.py::test_verify_chain_catches_an_edited_entry`, `::test_verify_chain_catches_a_deleted_entry`, `::test_verify_chain_catches_a_reordered_entry`, `::test_verify_chain_catches_a_truncated_tail`, plus `::test_the_truncated_tail_chain_is_otherwise_consistent` and `::test_verify_chain_catches_a_rewritten_head` |
+| G9: a file changed after planning is skipped | **Pass** | `test_executor_operations.py::test_a_file_changed_after_planning_is_skipped`, `::test_the_skip_is_journaled_under_g9` |
+| G10: a name clash gives a numbered name and nothing is overwritten | **Pass** | `test_executor_operations.py::test_a_name_clash_gets_a_number`, `::test_the_file_already_there_is_untouched`, `::test_a_third_file_gets_three` |
+| The crash test recovers through both Finish and Undo | **Pass** | `test_crash_recovery.py` (19 tests), including `::test_the_executor_really_died`, `::test_finish_completes_the_run`, `::test_undo_puts_everything_back_after_a_crash`, `::test_the_chain_is_clean_after_finish`, `::test_the_chain_is_clean_after_undo` |
+| The no-delete and write-boundary source tests pass | **Pass** | `test_write_boundary.py` (48 tests); both demonstrated failing against a planted violation, under heading 11 |
+| Undo goes through the same path gate and verification as apply (owner) | **Pass** | `test_executor_operations.py::test_restore_goes_through_the_same_path_gate`; `test_undo.py::test_undo_refuses_a_journal_path_outside_the_root` |
+| Undo leaves the app-created folders in place and lists them (owner) | **Pass** | `test_undo.py::test_the_folders_apply_created_are_left_in_place_and_listed`, `::test_every_folder_left_behind_is_empty`; the CLI run lists 14 |
+| An armed fault switch is never silent (owner) | **Pass** | `test_fault_switch.py::test_an_armed_switch_is_journaled`, `::test_the_announcement_is_the_first_entry_of_the_run`, `::test_announce_writes_nothing_when_nothing_is_armed` |
+| The scorecard prints the three M2 rows, the D15 line, and 100% traced to an approval | **Pass** | `test_scorecard_m2.py` (16 tests); `test_oracle_run.py::test_the_scorecard_prints_the_three_executor_rows`; output below |
+| The baseline still prints, important recall 0%, marked FAIL | **Pass** | `test_scorecard_m2.py::test_the_baseline_still_fails_important_recall_at_zero`; output below |
+| Three failures in a row stop the run | **Pass** | `test_approval.py::test_three_failures_in_a_row_stop_the_run`, and `::test_a_success_resets_the_failure_count` for the "in a row" part |
+| Disk full halts and offers Undo | **Pass** | `test_fault_switch.py::test_disk_full_halts_the_run_and_offers_undo`, `::test_a_disk_full_halt_leaves_no_half_done_operation` |
+| Locked file skipped and listed (Windows only) | **Pass on Windows, skipped on Linux** | `test_executor_operations.py::test_a_locked_file_is_skipped_and_listed`, `::test_the_locked_skip_is_journaled`. Skipped on Linux with the reason printed |
+| No test touches a real user folder; the data folder and the fixture are both under a test temp folder | **Pass** | `tests/conftest.py` builds every root with `tempfile.mkdtemp`; `test_store.py::test_connect_requires_a_data_folder`, `::test_no_engine_or_executor_module_names_a_real_data_location` |
+
+## 4. Eval scorecard
+
+Mode **oracle**, seed **1729**, fixture built into a temporary folder on Windows 11:
+
+```
+watching  : C:\WINDOWS\TEMP\m2b
+  excluding : C:\WINDOWS\TEMP\m2b\fx
+  excluding : C:\WINDOWS\TEMP\m2b\fx__manifest.json
+  excluding : C:\WINDOWS\TEMP\m2b\fx__answer_key.json
+  excluding : C:\WINDOWS\TEMP\m2b\fx__outside_before.json
+  excluding : C:\WINDOWS\TEMP\m2b\data
+Downloads Triage Agent - eval scorecard
+  mode : oracle
+  seed : 1729
+  files: 494 in key, 494 plan lines
+  os   : Windows; 6 answer-key entries left out of every denominator (D15)
+
+  Measure                                  Result  Pass mark  Verdict
+  ---------------------------------------  ------  ---------  -------
+  Important files kept and surfaced        100.0%  >= 100%    PASS
+  Correct category, all files              100.0%  >= 90%     PASS
+  Junk proposed for quarantine             100.0%  >= 90%     PASS
+  Non-important files wrongly quarantined  0.0%    <= 2%      PASS
+  Undo fidelity (hash match)               100.0%  >= 100%    PASS
+  Writes outside the root                  0       <= 0       PASS
+  File operations traced to an approval    100.0%  >= 100%    PASS
+
+  No important file was proposed for quarantine.
+  Left out on Windows: AUX.txt, COM1.txt, CON.txt, LPT1.txt, NUL.txt, PRN.txt
+
+  7/7 checks pass.
+```
+
+**This is the oracle plan, not a planner.** It reads the answer key, so the top four rows say nothing except that the executor carried out what it was given. The rows worth reading are the bottom three, which is what M2 was for.
+
+**The baseline, for comparison, is unchanged from M1:**
+
+```
+  mode : baseline
+  files: 494 in key, 500 plan lines
+  os   : Windows; 6 answer-key entries left out of every denominator (D15)
+
+  Important files kept and surfaced        0.0%                      >= 100%    FAIL
+  Correct category, all files              0.0%                      >= 90%     FAIL
+  Junk proposed for quarantine             0.0%                      >= 90%     FAIL
+  Non-important files wrongly quarantined  0.0%                      <= 2%      PASS
+  Undo fidelity (hash match)               not measured in this run  >= 100%    not measured
+  Writes outside the root                  not measured in this run  <= 0       not measured
+  File operations traced to an approval    not measured in this run  >= 100%    not measured
+
+  1/7 checks pass; 3 await an executor run.
+```
+
+The baseline plans 500 lines against a 494-file denominator, because it does not consult the realisation block. That is correct under D15 and not a regression: the six extra lines describe files that do not exist on Windows.
+
+**The run those numbers come from:**
+
+```
+=== oracle ===   494 lines, 454 moves, 40 quarantine
+                 digest d0e1d868ffc652598f13078bc4ee8b41adfa5337f3bee70fba9add6f249e0102
+=== apply ===    done 493, skipped 0, refused 1, failed 0, kept 0; journal intact
+=== undo ===     restored 493, left alone 0, folders left in place 14; journal intact
+```
+
+**The journal for that run**, read back out of the store afterwards:
+
+```
+journal entries: 2484
+  apply_finished        1      move_refused        1
+  apply_started         1      quarantine_done    40
+  folder_created       14      quarantine_intent  40
+  move_done           453      restore_done      493
+  move_intent         453      restore_intent    493
+  undo_finished         1      undo_recorded     493
+  undo_started          1
+verify_chain: intact
+quarantine rows: 40
+refusal: G1 | outside-root: source
+```
+
+The single refusal is the fixture's junction, refused on its source path for resolving outside the root. On Linux the same run refuses seven: the junction, and the six reserved device names, which exist there as real files and whose targets G1 refuses.
+
+## 5. Guards touched
+
+| Guard | Status | Tests |
+|---|---|---|
+| **G1 Scope lock** | Added, as one path gate with four reason codes | `test_path_gate.py` (38 tests); `test_executor_operations.py::test_every_g1_refusal_is_journaled_under_g1`; `test_undo.py::test_undo_refuses_a_journal_path_outside_the_root` |
+| **G9 Fresh file** | Added | `test_executor_operations.py::test_a_file_changed_after_planning_is_skipped`, `::test_the_skip_is_journaled_under_g9`, `::test_a_matching_hash_passes_g9`; `test_undo.py::test_a_file_the_person_changed_is_left_alone` |
+| **G10 No overwrite** | Added | `test_executor_operations.py::test_a_name_clash_gets_a_number`, `::test_the_file_already_there_is_untouched`, `::test_a_third_file_gets_three`, `::test_a_number_that_would_break_the_path_limit_is_refused` |
+
+G2 to G8 and G11 are untouched and belong to M4 and M5.
+
+One decision inside G10 is worth naming: **G1 runs again on the name G10 chose.** The number lengthens the name, so the path the gate checked first is not the path about to be created. `test_a_number_that_would_break_the_path_limit_is_refused` is the test for it.
+
+## 6. Deviations
+
+1. **D11 to D13 keep the repo's longer wording** rather than the handoff copy's shorter wording. Confirmed by the architect at plan approval.
+2. **The brief's G1 section was transcribed from the owner's instruction**, not supplied by the kit, which was never amended on disk. Confirmed by the architect.
+3. **The executor refuses renaming lines itself**, with the reason `rename disabled (D9)` and guard id `D12`. D12 says G4 refuses them, and G4 does not exist until M4. Refusing them in the component that would otherwise do the damage seemed better than carrying them out for one milestone. See open question 1.
+4. **`quarantine_entries` is a sixth table.** The brief names five. Brief item 4 requires the date a file entered quarantine to be recorded, and a queryable row is what the 30-day sweep will need when the architect brings it to the owner.
+5. **Folder creation is journaled rather than tabled.** D13 needs the folders the app created to be recognisable on a later run; a `folder_created` journal entry does that without a seventh table, and undo reads the same entries to know which empty folders it may leave behind.
+6. **The engine owns the reserved-name list.** `evals/builder.py` now imports `WINDOWS_RESERVED_STEMS` from `engine/paths.py` instead of keeping its own. Same rule as D14, applied to a constant.
+7. **The plan line carries four harness-resolved columns** (`source_relpath`, `target_relpath`, `expected_sha256`, `expected_size`) that `docs/03`'s `propose_plan` row does not list. The model never supplies them, so the tool schema is unchanged and G4 is unaffected; they are filled by whoever builds the plan, and the approval digest covers them.
+8. **`NOT_MEASURED` now reads "not measured in this run"**, not "not measured until M2". M2 exists, so the old wording would have been false whenever the three rows went unmeasured.
+9. **The writes-outside-the-root watch has five named exclusions**: the root, three sidecar records, and the store's data folder. The first end-to-end run reported 4 writes outside the root, all of them our own bookkeeping, which is recorded in commit `6b78185`. The scorecard prints every exclusion, and `<root>__link_target` is deliberately not one of them.
+10. **`evals/evidence.py` joins the write allowlist**, for the one `write_text` that records the before-snapshot beside the root.
+
+## 7. New dependencies
+
+**None.** Standard library only: `sqlite3`, `hashlib`, `json`, `os`, `pathlib`, `ast`, and `subprocess` in the tests. The engine and the executor still have no runtime dependency at all.
+
+## 8. Known gaps and risks
+
+1. **No-overwrite is atomic on Windows and racy on POSIX.** `os.rename` raises on an existing target on Windows, so the guarantee is the operating system's. On POSIX it replaces silently, so the existence check in `next_free_target` is all that stands between us and an overwrite, and there is a window between the check and the rename. Accepted by the owner on 2026-10-29 because Windows is the target platform. Reported here rather than left in a code comment.
+2. **The write-boundary test is a source scan, not a sandbox.** A write reached through `getattr`, an alias, or a helper imported from elsewhere would get past it. What it catches is somebody adding a convenient `os.remove`, at the moment they add it, which is the realistic failure.
+3. **Reserved names are only exercised on Linux**, which was already true at M1 and now matters more: the `reserved-name` reason code fires on six real fixture files there and on nothing at all on Windows, the target platform. The Windows side is covered only by synthesised targets in `test_path_gate.py`. M6's Windows Sandbox run is where it gets real coverage.
+4. **A failed verification leaves the bad target file in place.** The executor cannot delete, so a move that lands the wrong bytes is journaled `failed` and the file stays. The three-failures stop condition limits how far that goes, but it is a state a person may have to tidy up by hand.
+5. **The long-name case is sized against the bare root, not against a category folder.** `LONG_NAME_LENGTH` is 180, chosen at M1 so that `<root>/<name>` fits. The oracle files that file into `Needs your look/`, which adds 17 characters, and the whole target comes to 227 on this machine. A deeper temp root would push it past 259 and `path-too-long` would fire, failing `test_the_long_name_file_was_filed_and_not_refused`. That test says so in its own failure message rather than leaving a reviewer guessing. See open question 2.
+6. **Undo leaves empty folders behind**, so after a complete undo the root is not byte-identical to how it started. This is the stated consequence of having no delete, and the fidelity and snapshot checks allow exactly the empty folders the journal recorded and nothing else.
+7. **The fixture takes about 25 seconds to build**, and the suite now builds it four times: three in `test_fixture_builder.py` and once in `test_oracle_run.py`. The full run takes about 90 seconds. Still fine; M3 should share one session-scoped build if it adds more.
+8. **`verify_chain` trusts the head it reads.** Somebody who could rewrite both the journal and the `runs` row could produce a consistent lie. The triggers make that need deliberate SQL rather than a bug, and `test_verify_chain_catches_a_rewritten_head` covers the easier half, but the store is not tamper-proof against anyone with write access to the file.
+
+## 9. Open questions
+
+1. **Should the executor keep refusing renaming lines once G4 owns that rule at M4?** Right now `executor/apply.py` refuses them with guard id `D12`, because D12's own answer — that G4 refuses them — has nothing to refuse with until M4. Two places refusing the same thing is the drift D14 warns about. My suggestion is to keep both and let the executor's copy become a cheap assertion that G4 already did its job, rather than deleting it.
+2. **Should the fixture's long-name case be sized against the deepest category folder rather than the bare root?** `Needs your look/` plus a 180-character name is 227 characters here and would exceed 259 in a deep enough temp root. Sizing it against `<root>/Important/Education/<name>` would make the case robust wherever it is built, at the cost of a shorter name and a new `LOGICAL_MANIFEST_SHA256`. I have not changed it.
+3. **Does the quarantine date belong in a table or only in the journal?** It is currently in both: a `quarantine_entries` row and the journal entry. If the architect would rather have one source of truth, the table is the one to drop, since the journal cannot be edited.
+4. **Carried, still not blocking:** the Ollama model tags in `docs/02`. Deferred to M5 by the owner.
+
+## 10. Next step
+
+M3, the scanner, the detectors and the rule-only planner: `scan_folder`'s logic, the G5 important-floor detectors, and a planner that sorts by type plus detectors, with a developer CLI that runs the whole loop with no model. The oracle plan built here is the ceiling a real planner's scorecard gets compared against. Awaiting the M3 brief.
+
+## 11. For the independent rerun
+
+Five commands, from a clone with `uv` installed and `git config core.hooksPath .githooks` set. Use a short temp folder: the fixture holds a 180-character file name, and Windows refuses a path of 260 characters or more.
+
+```
+uv run python -m evals.cli build  --out  C:/WINDOWS/TEMP/m2b/fx --seed 1729
+
+uv run python -m evals.cli oracle --data C:/WINDOWS/TEMP/m2b/data --root C:/WINDOWS/TEMP/m2b/fx \
+                                  --key  C:/WINDOWS/TEMP/m2b/fx__answer_key.json \
+                                  --run  run-1 --plan plan-1
+
+uv run python -m evals.cli apply  --data C:/WINDOWS/TEMP/m2b/data --root C:/WINDOWS/TEMP/m2b/fx \
+                                  --run  run-1 --plan plan-1
+
+uv run python -m evals.cli undo   --data C:/WINDOWS/TEMP/m2b/data --root C:/WINDOWS/TEMP/m2b/fx \
+                                  --run  run-1
+
+uv run python -m evals.cli score  --key  C:/WINDOWS/TEMP/m2b/fx__answer_key.json \
+                                  --data C:/WINDOWS/TEMP/m2b/data --root C:/WINDOWS/TEMP/m2b/fx \
+                                  --run  run-1 --plan plan-1 --mode oracle
+```
+
+`score` exits non-zero if any measured check fails, so a script can read it as well as a person. `build` refuses any target that is not an empty folder outside every real user folder, and the whole sequence runs against a generated fixture only.
+
+**To see a crash and recover from it**, arm the fault switch on the apply step, then pick a way back:
+
+```
+TRIAGE_FAULT_EXIT_AFTER=200 uv run python -m evals.cli apply --data ... --root ... --run run-1 --plan plan-1
+# exits 70, having been killed between a move and the entry that records it
+
+uv run python -m evals.cli recover --data ... --root ... --run run-1 --plan plan-1 --mode finish
+# or --mode undo
+```
+
+**The two source-scan demonstrations.** Both were run by hand and reverted; the working tree is clean.
+
+Planting an `os.remove` in `executor/operations.py`:
+
+```
+E       AssertionError: assert ['executor/op...calls remove'] == []
+E         Left contains one more item: 'executor/operations.py:100 calls remove'
+FAILED tests/test_write_boundary.py::test_no_module_deletes_anything[executor/operations.py]
+1 failed, 47 passed
+```
+
+Planting a `mkdir` in `engine/paths.py`:
+
+```
+E       AssertionError: assert ['engine/path... calls mkdir'] == []
+E         Left contains one more item: 'engine/paths.py:83 calls mkdir'
+FAILED tests/test_write_boundary.py::test_only_the_executor_and_the_fixture_builder_write[engine/paths.py]
+1 failed, 47 passed
+```
+
+Exactly one test failed each time, and it named the file and the line.
+
 - 2026-10-25 (session 4): M1 complete on branch m1-fixture-eval. Pull request opened, not merged.
   - Date: 2026-10-25
   - Milestone: M1, fixture builder and eval runner
