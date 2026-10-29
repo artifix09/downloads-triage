@@ -2,6 +2,8 @@
 
     python -m evals.cli logical-hash
     python -m evals.cli build --seed 1729 --out <empty temp folder>
+    python -m evals.cli oracle --data <folder> --root <fixture> --key <answer key>
+                               --run <id> --plan <id>
     python -m evals.cli apply --data <folder> --root <fixture> --run <id> --plan <id>
     python -m evals.cli undo  --data <folder> --root <fixture> --run <id>
     python -m evals.cli recover --data <folder> --root <fixture> --run <id>
@@ -20,7 +22,7 @@ import sys
 from pathlib import Path
 
 from engine import journal, store
-from evals import builder
+from evals import builder, evidence, oracle
 from executor import apply as apply_module
 from executor import recovery
 from executor import undo as undo_module
@@ -31,8 +33,15 @@ from evals.answer_key import (
     write_answer_key,
 )
 from evals.baseline import plan_everything_to_other
-from evals.scorecard import render_scorecard, score_plan
+from evals.plan import PlanLine
+from evals.scorecard import ExecutorEvidence, render_scorecard, score_plan
 from evals.spec import DEFAULT_SEED, LOGICAL_MANIFEST_SHA256, logical_manifest_sha256
+
+
+def _sidecar(root, suffix):
+    """A file that lives beside the fixture root, never inside it."""
+    root = Path(root)
+    return root.parent / f"{root.name}__{suffix}"
 
 
 def cmd_logical_hash(args):
@@ -63,6 +72,15 @@ def cmd_build(args):
     key = build_answer_key(seed=args.seed, realisation=record["realisation"])
     key_path = write_answer_key(key, answer_key_path_for(target))
 
+    # Taken before anything has run, so `score` can measure writes outside the
+    # root later on. The fixture's own files are excluded; everything around
+    # them, the junction's target folder included, is watched.
+    root = Path(record["root"])
+    before_path = evidence.write_snapshot(
+        evidence.snapshot(root.parent, exclude=[root]),
+        _sidecar(root, "outside_before.json"),
+    )
+
     created = sum(
         1 for row in record["realisation"].values() if row["status"] == "created"
     )
@@ -75,6 +93,7 @@ def cmd_build(args):
     print(f"fixture   : {record['root']}")
     print(f"manifest  : {manifest_path}")
     print(f"answer key: {key_path}")
+    print(f"before    : {before_path}")
     print(f"link target: {record['link_target']}")
     print(f"created   : {created} of 500")
     if skipped:
@@ -82,11 +101,96 @@ def cmd_build(args):
     return 0
 
 
+def _stored_plan_lines(conn, plan_id):
+    return [
+        PlanLine(
+            file_id=row["file_id"],
+            action=row["action"],
+            category=row["category"],
+            reason=row["reason"],
+            rule_id=row["rule_id"],
+            confidence=row["confidence"],
+        )
+        for row in store.plan_lines(conn, plan_id)
+    ]
+
+
+def _executor_evidence(args, root):
+    """The three M2 rows, gathered from the run that really happened."""
+    conn = store.connect(args.data)
+    record = json.loads(
+        _sidecar(root, "manifest.json").read_text(encoding="utf-8")
+    )
+    before = evidence.load_snapshot(_sidecar(root, "outside_before.json"))
+    now = evidence.snapshot(root.parent, exclude=[root])
+
+    fidelity = evidence.undo_fidelity(root, record)
+    traced = evidence.traced_to_approval(conn, args.run)
+    outside = evidence.writes_outside_root(before, now)
+
+    lines = _stored_plan_lines(conn, args.plan)
+    conn.close()
+
+    for name in fidelity["missing"]:
+        print(f"  not restored: {name}", file=sys.stderr)
+    for name in fidelity["wrong_hash"]:
+        print(f"  wrong hash  : {name}", file=sys.stderr)
+    for problem in outside:
+        print(f"  outside root: {problem}", file=sys.stderr)
+
+    return lines, ExecutorEvidence(
+        undo_fidelity=fidelity["ratio"],
+        writes_outside_root=len(outside),
+        traced_to_approval=traced["ratio"],
+    )
+
+
 def cmd_score(args):
     key = load_answer_key(args.key)
-    lines = plan_everything_to_other(key)
-    result = score_plan(lines, key)
+
+    if args.data:
+        if not (args.root and args.run and args.plan):
+            print(
+                "--data needs --root, --run and --plan as well, or the three"
+                " executor rows cannot be measured",
+                file=sys.stderr,
+            )
+            return 2
+        lines, executor = _executor_evidence(args, Path(args.root))
+    else:
+        lines, executor = plan_everything_to_other(key), None
+
+    result = score_plan(lines, key, executor=executor)
     print(render_scorecard(result, mode=args.mode, seed=key["seed"]))
+
+    failed = [
+        measure
+        for measure in result["measures"]
+        if measure.measured and not measure.passed
+    ]
+    return 1 if failed else 0
+
+
+def cmd_oracle(args):
+    key = load_answer_key(args.key)
+    conn = store.connect(args.data)
+
+    if store.get_run(conn, args.run) is None:
+        store.create_run(conn, args.run, args.root)
+
+    rows = oracle.plan_rows(key, args.root)
+    stats = oracle.write_plan(conn, args.run, args.plan, rows)
+    digest = store.approve_plan(
+        conn, f"{args.plan}-approval", args.plan, approved_by="the eval runner"
+    )
+
+    print(f"run      : {args.run}")
+    print(f"plan     : {stats['plan_id']} ({stats['lines']} lines)")
+    print(f"moves    : {stats['moves']}")
+    print(f"quarantine: {stats['quarantines']}")
+    print(f"approval : {args.plan}-approval")
+    print(f"digest   : {digest}")
+    conn.close()
     return 0
 
 
@@ -193,9 +297,26 @@ def main(argv=None):
     recover_parser.add_argument("--mode", choices=("finish", "undo"), default="finish")
     recover_parser.set_defaults(func=cmd_recover)
 
-    score_parser = sub.add_parser("score", help="score the baseline plan")
+    oracle_parser = sub.add_parser(
+        "oracle", help="store and approve the oracle plan for a built fixture"
+    )
+    oracle_parser.add_argument("--data", required=True)
+    oracle_parser.add_argument("--root", required=True)
+    oracle_parser.add_argument("--key", required=True)
+    oracle_parser.add_argument("--run", default="run-1")
+    oracle_parser.add_argument("--plan", default="plan-1")
+    oracle_parser.set_defaults(func=cmd_oracle)
+
+    score_parser = sub.add_parser(
+        "score",
+        help="score a plan; with --data the three executor rows are measured too",
+    )
     score_parser.add_argument("--key", required=True)
     score_parser.add_argument("--mode", default="baseline")
+    score_parser.add_argument("--data", help="the store's folder, for a real run")
+    score_parser.add_argument("--root", help="the fixture root")
+    score_parser.add_argument("--run")
+    score_parser.add_argument("--plan")
     score_parser.set_defaults(func=cmd_score)
 
     args = parser.parse_args(argv)
