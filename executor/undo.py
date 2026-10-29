@@ -38,6 +38,12 @@ REDO_EVENTS = ("restore_done",)
 
 UNDO_MARKER = "undo_recorded"
 
+# The two entries that bracket an undo. `UNDO_FINISHED` is what tells a later
+# reader that an undo ran to the end of its list rather than dying halfway,
+# and `evals.evidence` uses it to decide whether undo fidelity means anything.
+UNDO_STARTED = "undo_started"
+UNDO_FINISHED = "undo_finished"
+
 
 def undone_entry_nos(conn, run_id):
     """The journal entries undo has already reverted."""
@@ -93,7 +99,7 @@ def _undo(conn, run_id, root, rows, redo):
         conn,
         run_id,
         actor="person",
-        event="undo_started",
+        event=UNDO_STARTED,
         output_=(
             f"{'redo' if redo else 'undo'} of {len(rows)} operation(s)"
         ),
@@ -156,7 +162,7 @@ def _undo(conn, run_id, root, rows, redo):
         conn,
         run_id,
         actor="person",
-        event="undo_finished",
+        event=UNDO_FINISHED,
         output_=(
             f"{len(restored)} restored, {len(left_alone)} left alone,"
             f" {len(summary['folders_left'])} empty folder(s) left in place"

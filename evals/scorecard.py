@@ -16,6 +16,15 @@ operations traced to an approval can only be measured by running the executor,
 so they are passed in as `ExecutorEvidence` gathered from a real run. Without
 evidence they print as not measured and can never render as a pass: a measure
 nobody has taken must not look like a measure that was taken and succeeded.
+
+Undo fidelity needs one condition more than the other two, found by the
+architect's independent rerun of M2. The ratio is the root compared against the
+fixture manifest, so a fixture nobody has touched comes out at 100%: every file
+is where it was built, because nothing moved it. The row is therefore measured
+only when the journal shows this run applied at least one file *and* completed
+an undo. Short of that it says `not measured: no apply and undo in this run`,
+and it cannot be a pass. A pass that an untouched folder can earn is not a
+measurement of anything.
 """
 
 from __future__ import annotations
@@ -27,6 +36,12 @@ from typing import Optional
 from evals.answer_key import answers_by_name
 
 NOT_MEASURED = "not measured in this run"
+
+# Undo fidelity, when the run it was handed neither moved a file nor finished
+# an undo. Spelled out rather than folded into NOT_MEASURED, because the two
+# say different things: nobody ran the executor, against the executor ran and
+# there was nothing for undo to put back.
+NO_APPLY_AND_UNDO = "not measured: no apply and undo in this run"
 
 SKIPPED_STATUS = "skipped_on_this_os"
 
@@ -47,11 +62,24 @@ EXECUTOR_MEASURES = tuple(PASS_MARKS[key][0] for key in EXECUTOR_KEYS)
 
 @dataclass(frozen=True)
 class ExecutorEvidence:
-    """What a real executor run produced. See `evals.evidence`."""
+    """What a real executor run produced. See `evals.evidence`.
+
+    `applied` and `undo_finished` are read off the journal by
+    `evidence.apply_and_undo`, and they decide whether the undo fidelity ratio
+    is reported at all. They default to "nothing happened" on purpose: a caller
+    that forgets to supply them gets an unmeasured row, never a pass.
+    """
 
     undo_fidelity: float
     writes_outside_root: int
     traced_to_approval: float
+    applied: int = 0
+    undo_finished: bool = False
+
+    @property
+    def undo_was_exercised(self):
+        """Did this run move a file and then finish putting it back?"""
+        return self.applied > 0 and self.undo_finished
 
 
 @dataclass
@@ -62,6 +90,7 @@ class Measure:
     direction: Optional[str]
     measured: bool = True
     kind: str = "ratio"
+    unmeasured_reason: str = NOT_MEASURED
 
     @property
     def passed(self):
@@ -73,7 +102,7 @@ class Measure:
 
     def format_value(self):
         if not self.measured:
-            return NOT_MEASURED
+            return self.unmeasured_reason
         if self.kind == "count":
             return f"{int(self.value)}"
         return f"{self.value * 100:.1f}%"
@@ -92,9 +121,17 @@ class Measure:
         return "PASS" if self.passed else "FAIL"
 
 
-def _measure(key, value, measured=True, kind="ratio"):
+def _measure(key, value, measured=True, kind="ratio", reason=NOT_MEASURED):
     name, pass_mark, direction = PASS_MARKS[key]
-    return Measure(name, value, pass_mark, direction, measured=measured, kind=kind)
+    return Measure(
+        name,
+        value,
+        pass_mark,
+        direction,
+        measured=measured,
+        kind=kind,
+        unmeasured_reason=reason,
+    )
 
 
 def _ratio(numerator, denominator):
@@ -192,8 +229,17 @@ def score_plan(lines, key, executor=None):
             _measure("traced_to_approval", None, measured=False),
         ]
     else:
+        # The ratio is withheld, not just unlabelled, when the run did not
+        # exercise undo. A value in the structure is a value somebody will
+        # read.
+        exercised = executor.undo_was_exercised
         measures += [
-            _measure("undo_fidelity", executor.undo_fidelity),
+            _measure(
+                "undo_fidelity",
+                executor.undo_fidelity if exercised else None,
+                measured=exercised,
+                reason=NO_APPLY_AND_UNDO,
+            ),
             _measure(
                 "writes_outside_root", executor.writes_outside_root, kind="count"
             ),
@@ -208,6 +254,14 @@ def score_plan(lines, key, executor=None):
             "important_files": len(important),
             "junk_files": len(junk),
             "important_quarantined": important_quarantined,
+            "executor": (
+                None
+                if executor is None
+                else {
+                    "applied": executor.applied,
+                    "undo_finished": executor.undo_finished,
+                }
+            ),
             "left_out": len(left_out),
             "left_out_names": left_out,
             "platform": realised_platform(key),
@@ -239,8 +293,16 @@ def render_scorecard(result, mode, seed, when=None):
         f"  files: {counts['files_in_key']} in key, {counts['plan_lines']} plan lines",
         f"  os   : {counts['platform']}; {counts['left_out']} answer-key"
         " entries left out of every denominator (D15)",
-        "",
     ]
+
+    if counts["executor"] is not None:
+        applied = counts["executor"]["applied"]
+        finished = "completed" if counts["executor"]["undo_finished"] else "not run"
+        lines.append(
+            f"  undo : {applied} file(s) applied in this run, undo {finished}"
+        )
+
+    lines.append("")
 
     def format_row(row):
         return "  " + "  ".join(value.ljust(widths[i]) for i, value in enumerate(row))
@@ -276,8 +338,17 @@ def render_scorecard(result, mode, seed, when=None):
         f"  {len(measured) - len(failed)}/{len(result['measures'])}"
         " checks pass"
     )
-    if unmeasured:
-        footer += f"; {unmeasured} await an executor run"
+    awaiting = [
+        measure
+        for measure in result["measures"]
+        if not measure.measured and measure.unmeasured_reason == NOT_MEASURED
+    ]
+    if awaiting:
+        footer += f"; {len(awaiting)} await an executor run"
+    if unmeasured - len(awaiting):
+        footer += (
+            f"; {unmeasured - len(awaiting)} await a run that applies and undoes"
+        )
     lines.append(footer + ".")
 
     return "\n".join(lines)

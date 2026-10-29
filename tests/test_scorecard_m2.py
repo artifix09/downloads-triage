@@ -11,6 +11,13 @@ An entry whose realisation is *unknown* still counts. A key built without a
 realisation block — which is what the pure-data tests use — describes all 500
 files, and treating "nobody looked" as "not there" would shrink every
 denominator to nothing.
+
+The undo fidelity row has a gate of its own, from the architect's independent
+rerun: the ratio is only reported when the journal shows the run applied a file
+and completed an undo. Scoring an untouched fixture used to read 100%, because
+every file was still exactly where the manifest said. Those tests are below
+under "The undo fidelity gate"; the end-to-end version, over a fixture nothing
+has run against, is in `test_oracle_run.py`.
 """
 
 from __future__ import annotations
@@ -24,12 +31,37 @@ from evals.baseline import plan_everything_to_other
 from evals.plan import PlanLine
 from evals.scorecard import (
     EXECUTOR_MEASURES,
+    NO_APPLY_AND_UNDO,
     ExecutorEvidence,
     render_scorecard,
     score_plan,
 )
 
 KEY = build_answer_key()
+
+UNDO_ROW = "Undo fidelity (hash match)"
+
+
+def _after_a_real_run(**overrides):
+    """Evidence from a run that did move files and did undo them.
+
+    These tests are about how the scorecard renders a measurement, so the two
+    journal facts that gate the undo row are supplied explicitly. The gate
+    itself is tested on its own further down.
+    """
+    fields = {
+        "undo_fidelity": 1.0,
+        "writes_outside_root": 0,
+        "traced_to_approval": 1.0,
+        "applied": 493,
+        "undo_finished": True,
+    }
+    fields.update(overrides)
+    return ExecutorEvidence(**fields)
+
+
+def _measures(result):
+    return {measure.name: measure for measure in result["measures"]}
 
 
 def _key_with_six_skipped():
@@ -124,11 +156,8 @@ def test_the_executor_rows_are_unmeasured_without_evidence():
 
 
 def test_the_executor_rows_are_measured_with_evidence():
-    evidence = ExecutorEvidence(
-        undo_fidelity=1.0, writes_outside_root=0, traced_to_approval=1.0
-    )
-    result = score_plan(_perfect_plan(KEY), KEY, executor=evidence)
-    measures = {measure.name: measure for measure in result["measures"]}
+    result = score_plan(_perfect_plan(KEY), KEY, executor=_after_a_real_run())
+    measures = _measures(result)
 
     for name in EXECUTOR_MEASURES:
         assert measures[name].measured is True
@@ -140,43 +169,171 @@ def test_the_executor_rows_are_measured_with_evidence():
 def test_a_single_write_outside_the_root_is_a_failure():
     """The pass mark is zero. There is no acceptable number of files written
     outside the folder the person pointed us at."""
-    evidence = ExecutorEvidence(
-        undo_fidelity=1.0, writes_outside_root=1, traced_to_approval=1.0
+    result = score_plan(
+        _perfect_plan(KEY), KEY, executor=_after_a_real_run(writes_outside_root=1)
     )
-    result = score_plan(_perfect_plan(KEY), KEY, executor=evidence)
-    measures = {measure.name: measure for measure in result["measures"]}
-
-    assert measures["Writes outside the root"].format_result() == "FAIL"
+    assert _measures(result)["Writes outside the root"].format_result() == "FAIL"
 
 
 def test_writes_outside_the_root_prints_as_a_count_not_a_percentage():
-    evidence = ExecutorEvidence(
-        undo_fidelity=1.0, writes_outside_root=2, traced_to_approval=1.0
+    result = score_plan(
+        _perfect_plan(KEY), KEY, executor=_after_a_real_run(writes_outside_root=2)
     )
-    result = score_plan(_perfect_plan(KEY), KEY, executor=evidence)
-    measures = {measure.name: measure for measure in result["measures"]}
-
-    assert measures["Writes outside the root"].format_value() == "2"
+    assert _measures(result)["Writes outside the root"].format_value() == "2"
 
 
 def test_one_unfiled_undo_fails_the_fidelity_row():
-    evidence = ExecutorEvidence(
-        undo_fidelity=0.998, writes_outside_root=0, traced_to_approval=1.0
+    result = score_plan(
+        _perfect_plan(KEY), KEY, executor=_after_a_real_run(undo_fidelity=0.998)
     )
-    result = score_plan(_perfect_plan(KEY), KEY, executor=evidence)
-    measures = {measure.name: measure for measure in result["measures"]}
-
-    assert measures["Undo fidelity (hash match)"].format_result() == "FAIL"
+    assert _measures(result)[UNDO_ROW].format_result() == "FAIL"
 
 
 def test_one_untraced_operation_fails_the_approval_row():
-    evidence = ExecutorEvidence(
-        undo_fidelity=1.0, writes_outside_root=0, traced_to_approval=0.99
+    result = score_plan(
+        _perfect_plan(KEY), KEY, executor=_after_a_real_run(traced_to_approval=0.99)
     )
-    result = score_plan(_perfect_plan(KEY), KEY, executor=evidence)
-    measures = {measure.name: measure for measure in result["measures"]}
+    assert (
+        _measures(result)["File operations traced to an approval"].format_result()
+        == "FAIL"
+    )
 
-    assert measures["File operations traced to an approval"].format_result() == "FAIL"
+
+# The undo fidelity gate.
+#
+# Undo fidelity is the root compared against the fixture manifest, so an
+# untouched fixture scores 100%: nothing moved, so everything is where it was
+# built. Every test here holds `undo_fidelity=1.0` and varies only what the
+# journal says happened, because a perfect ratio is exactly the input that used
+# to produce a vacuous pass.
+
+
+def test_a_perfect_ratio_is_not_measured_when_nothing_was_applied():
+    result = score_plan(
+        _perfect_plan(KEY), KEY, executor=_after_a_real_run(applied=0)
+    )
+    row = _measures(result)[UNDO_ROW]
+
+    assert row.measured is False
+    assert row.passed is None
+    assert row.format_result() == "not measured"
+    assert row.format_value() == NO_APPLY_AND_UNDO
+
+
+def test_a_perfect_ratio_is_not_measured_when_the_undo_never_finished():
+    """Apply ran, undo did not. There is nothing for fidelity to be about."""
+    result = score_plan(
+        _perfect_plan(KEY), KEY, executor=_after_a_real_run(undo_finished=False)
+    )
+    row = _measures(result)[UNDO_ROW]
+
+    assert row.measured is False
+    assert row.format_value() == NO_APPLY_AND_UNDO
+
+
+def test_the_withheld_row_carries_no_value_at_all():
+    """Not merely unlabelled. A number left in the structure is a number
+    somebody reads later and reports."""
+    result = score_plan(
+        _perfect_plan(KEY), KEY, executor=_after_a_real_run(applied=0)
+    )
+    assert _measures(result)[UNDO_ROW].value is None
+
+
+def test_the_gate_opens_after_one_applied_file_and_a_finished_undo():
+    """The threshold is one file, not a proportion: the row is then a real
+    measurement and free to fail."""
+    result = score_plan(
+        _perfect_plan(KEY),
+        KEY,
+        executor=_after_a_real_run(applied=1, undo_finished=True),
+    )
+    row = _measures(result)[UNDO_ROW]
+
+    assert row.measured is True
+    assert row.format_result() == "PASS"
+
+
+def test_an_undo_that_restored_nothing_is_a_failure_not_a_blank():
+    """`undo_finished` is the undo's closing entry, not a count of restores.
+    An undo that ran and put nothing back must read FAIL, which is a louder
+    result than "not measured" and belongs to a different fact."""
+    result = score_plan(
+        _perfect_plan(KEY),
+        KEY,
+        executor=_after_a_real_run(undo_fidelity=0.0),
+    )
+    row = _measures(result)[UNDO_ROW]
+
+    assert row.measured is True
+    assert row.format_result() == "FAIL"
+
+
+def test_the_other_two_rows_are_still_measured_without_an_undo():
+    """Writes outside the root and traceability are facts about the apply, and
+    an unexercised undo says nothing about either."""
+    result = score_plan(
+        _perfect_plan(KEY), KEY, executor=_after_a_real_run(undo_finished=False)
+    )
+    measures = _measures(result)
+
+    assert measures["Writes outside the root"].measured is True
+    assert measures["File operations traced to an approval"].measured is True
+
+
+def test_the_evidence_defaults_fail_closed():
+    """A caller that forgets the two journal facts gets an unmeasured row.
+    Defaulting the other way would put the vacuous pass back."""
+    bare = ExecutorEvidence(
+        undo_fidelity=1.0, writes_outside_root=0, traced_to_approval=1.0
+    )
+    assert bare.undo_was_exercised is False
+
+    result = score_plan(_perfect_plan(KEY), KEY, executor=bare)
+    assert _measures(result)[UNDO_ROW].measured is False
+
+
+def test_a_gated_undo_row_cannot_reach_seven_out_of_seven():
+    text = render_scorecard(
+        score_plan(_perfect_plan(KEY), KEY, executor=_after_a_real_run(applied=0)),
+        mode="test",
+        seed=1729,
+    )
+
+    assert "6/7 checks pass" in text
+    assert "7/7" not in text
+    assert "PASS" in text
+    assert NO_APPLY_AND_UNDO in text
+    assert "await a run that applies and undoes" in text
+
+
+def test_the_scorecard_prints_what_the_run_applied():
+    """The two facts the gate turns on are printed either way, so a reviewer
+    reading a 100% row can see what produced it."""
+    text = render_scorecard(
+        score_plan(_perfect_plan(KEY), KEY, executor=_after_a_real_run()),
+        mode="test",
+        seed=1729,
+    )
+    assert "493 file(s) applied in this run, undo completed" in text
+
+
+def test_the_scorecard_says_the_undo_did_not_run():
+    text = render_scorecard(
+        score_plan(
+            _perfect_plan(KEY), KEY, executor=_after_a_real_run(undo_finished=False)
+        ),
+        mode="test",
+        seed=1729,
+    )
+    assert "undo not run" in text
+
+
+def test_a_run_with_no_executor_evidence_prints_no_apply_line():
+    """The line describes an executor run. Without one there is nothing to
+    describe, and the three rows already say they were never measured."""
+    text = render_scorecard(score_plan(_perfect_plan(KEY), KEY), mode="test", seed=1729)
+    assert "applied in this run" not in text
 
 
 # The baseline has not changed (docs/08: no number worse than last milestone).
@@ -198,11 +355,10 @@ def test_the_baseline_still_fails_important_recall_at_zero():
 
 
 def test_the_footer_counts_the_measured_rows(capsys):
-    evidence = ExecutorEvidence(
-        undo_fidelity=1.0, writes_outside_root=0, traced_to_approval=1.0
-    )
     text = render_scorecard(
-        score_plan(_perfect_plan(KEY), KEY, executor=evidence), mode="test", seed=1729
+        score_plan(_perfect_plan(KEY), KEY, executor=_after_a_real_run()),
+        mode="test",
+        seed=1729,
     )
     assert "7/7" in text
     assert "await M2" not in text

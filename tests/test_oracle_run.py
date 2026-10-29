@@ -26,7 +26,12 @@ from engine import journal, paths, store
 from evals import evidence, oracle
 from evals.answer_key import answer_key_path_for, build_answer_key, write_answer_key
 from evals.builder import build_fixture
-from evals.scorecard import ExecutorEvidence, render_scorecard, score_plan
+from evals.scorecard import (
+    NO_APPLY_AND_UNDO,
+    ExecutorEvidence,
+    render_scorecard,
+    score_plan,
+)
 from evals.spec import DEFAULT_SEED, LONG_NAME_LENGTH
 from executor import apply, undo
 
@@ -68,6 +73,7 @@ def oracle_run():
         undo_summary = undo.undo_run(conn, "run-1", root)
         after_undo = evidence.snapshot(fixture_area, exclude=[root])
         fidelity = evidence.undo_fidelity(root, record)
+        exercised = evidence.apply_and_undo(conn, "run-1")
 
         yield {
             "conn": conn,
@@ -79,6 +85,7 @@ def oracle_run():
             "undo": undo_summary,
             "traced": traced,
             "fidelity": fidelity,
+            "exercised": exercised,
             "filed": filed,
             "loose_after_apply": loose,
             "outside_after_apply": evidence.writes_outside_root(before, after_apply),
@@ -301,12 +308,25 @@ def test_the_journal_is_long_enough_to_describe_the_run(oracle_run):
 # The scorecard.
 
 
-def test_the_scorecard_passes_every_check_for_the_oracle_run(oracle_run):
-    executor = ExecutorEvidence(
-        undo_fidelity=oracle_run["fidelity"]["ratio"],
-        writes_outside_root=len(oracle_run["outside_after_undo"]),
-        traced_to_approval=oracle_run["traced"]["ratio"],
+def _evidence(run):
+    return ExecutorEvidence(
+        undo_fidelity=run["fidelity"]["ratio"],
+        writes_outside_root=len(run["outside_after_undo"]),
+        traced_to_approval=run["traced"]["ratio"],
+        applied=run["exercised"]["applied"],
+        undo_finished=run["exercised"]["undo_finished"],
     )
+
+
+def test_the_journal_shows_this_run_applied_files_and_finished_an_undo(oracle_run):
+    """What the undo fidelity row is gated on. Read from the journal, not from
+    the summaries the executor returned."""
+    assert oracle_run["exercised"]["applied"] > 450
+    assert oracle_run["exercised"]["undo_finished"] is True
+
+
+def test_the_scorecard_passes_every_check_for_the_oracle_run(oracle_run):
+    executor = _evidence(oracle_run)
     result = score_plan(
         oracle.as_plan_lines(oracle_run["rows"]), oracle_run["key"], executor=executor
     )
@@ -317,11 +337,7 @@ def test_the_scorecard_passes_every_check_for_the_oracle_run(oracle_run):
 
 
 def test_the_scorecard_prints_the_three_executor_rows(oracle_run):
-    executor = ExecutorEvidence(
-        undo_fidelity=oracle_run["fidelity"]["ratio"],
-        writes_outside_root=len(oracle_run["outside_after_undo"]),
-        traced_to_approval=oracle_run["traced"]["ratio"],
-    )
+    executor = _evidence(oracle_run)
     text = render_scorecard(
         score_plan(
             oracle.as_plan_lines(oracle_run["rows"]),
@@ -337,3 +353,75 @@ def test_the_scorecard_prints_the_three_executor_rows(oracle_run):
     assert "File operations traced to an approval" in text
     assert "left out" in text
     assert "7/7" in text
+
+
+# The vacuous pass.
+
+
+def test_a_fresh_fixture_cannot_pass_undo_fidelity(pristine_fixture, data_dir):
+    """Score a fixture nothing has been run against.
+
+    This is the one the architect's independent rerun of M2 caught. Undo
+    fidelity compares the root against the manifest, and on an untouched
+    fixture every single file matches — not because undo put it back, but
+    because nothing ever moved it. The ratio really is 1.0, and that is
+    asserted here rather than hidden, because the point is that a true number
+    can still be no evidence at all. The row must come out not measured.
+
+    It uses the untouched session build on purpose. `oracle_run` above applies
+    and undoes, which is precisely the history this test needs to be without.
+    """
+    root = pristine_fixture["root"]
+    key = pristine_fixture["key"]
+
+    conn = store.connect(data_dir)
+    try:
+        store.create_run(conn, "never-ran", root)
+
+        fidelity = evidence.undo_fidelity(root, pristine_fixture["record"])
+        exercised = evidence.apply_and_undo(conn, "never-ran")
+
+        # The trap, in two lines.
+        assert fidelity["ratio"] == 1.0
+        assert exercised == {"applied": 0, "undo_finished": False}
+
+        executor = ExecutorEvidence(
+            undo_fidelity=fidelity["ratio"],
+            writes_outside_root=0,
+            traced_to_approval=evidence.traced_to_approval(conn, "never-ran")["ratio"],
+            applied=exercised["applied"],
+            undo_finished=exercised["undo_finished"],
+        )
+        result = score_plan(
+            oracle.as_plan_lines(oracle.plan_rows(key, root)), key, executor=executor
+        )
+        row = {measure.name: measure for measure in result["measures"]}[
+            "Undo fidelity (hash match)"
+        ]
+
+        assert row.measured is False
+        assert row.passed is None
+        assert row.value is None
+        assert row.format_result() == "not measured"
+
+        text = render_scorecard(result, mode="fresh fixture", seed=DEFAULT_SEED)
+        assert NO_APPLY_AND_UNDO in text
+        assert "0 file(s) applied in this run, undo not run" in text
+        assert "7/7" not in text
+    finally:
+        conn.close()
+
+
+def test_a_fresh_fixture_fails_the_traceability_row(pristine_fixture, data_dir):
+    """The other guard against the same shape of mistake. A run with no
+    operations traces 0 of 0, which is scored as 0.0 and fails, so a fresh
+    fixture cannot show a clean scorecard by any route."""
+    conn = store.connect(data_dir)
+    try:
+        store.create_run(conn, "never-ran", pristine_fixture["root"])
+        traced = evidence.traced_to_approval(conn, "never-ran")
+
+        assert traced["total"] == 0
+        assert traced["ratio"] == 0.0
+    finally:
+        conn.close()

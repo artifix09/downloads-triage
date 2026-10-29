@@ -10,7 +10,10 @@ docs/08 is explicit that a claim is not proof.
   snapshot deliberately includes the junction's target folder, because that is
   precisely where a successful escape would land.
 - **undo fidelity** checks every file against the sha256 the fixture manifest
-  recorded when it was built, not against whatever the journal believes.
+  recorded when it was built, not against whatever the journal believes. It is
+  only *evidence* when the run actually moved files and then put them back, so
+  `apply_and_undo` gathers those two facts from the journal and they travel
+  with the ratio.
 - **operations traced to an approval** counts journal entries for real file
   operations and insists each one names an approval that exists. Refusals are
   not counted: nothing happened, so there is nothing to trace.
@@ -24,11 +27,15 @@ import os
 from pathlib import Path
 
 from engine import journal
+from executor.undo import APPLY_EVENTS, UNDO_FINISHED
 
 READ_CHUNK = 1024 * 1024
 
 OPERATIONS = ("move", "quarantine", "restore")
 OUTCOMES = ("_intent", "_done", "_failed", "_skipped")
+
+# The entries that prove a file really moved. One copy, named by the executor.
+APPLY_DONE_EVENTS = frozenset(APPLY_EVENTS)
 
 FILE_OPERATION_EVENTS = frozenset(
     [f"{operation}{outcome}" for operation in OPERATIONS for outcome in OUTCOMES]
@@ -156,6 +163,30 @@ def undo_fidelity(root, record):
         "missing": missing,
         "wrong_hash": wrong_hash,
         "ratio": (len(restored) / total) if total else 0.0,
+    }
+
+
+def apply_and_undo(conn, run_id):
+    """Did this run move files, and did an undo of it run to the end?
+
+    Undo fidelity compares the root against the manifest, and a fixture nobody
+    has touched matches it perfectly: every file is exactly where it was built,
+    because nothing ever moved it. Scored on its own that reads as 100% — a
+    pass earned by doing nothing at all, which the architect's independent
+    rerun of M2 caught. The ratio only says something about undo when the
+    journal shows this run applied at least one file *and* completed an undo,
+    so both facts are read off the journal here and the scorecard refuses to
+    render the row without them.
+
+    `undo_finished` is the undo's own closing entry, not a count of restores.
+    An undo that ran to the end and could not put a single file back is a
+    measured failure, and it must stay distinguishable from an undo that never
+    ran.
+    """
+    events = [row["event"] for row in journal.entries(conn, run_id)]
+    return {
+        "applied": sum(1 for event in events if event in APPLY_DONE_EVENTS),
+        "undo_finished": UNDO_FINISHED in events,
     }
 
 

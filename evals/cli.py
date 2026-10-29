@@ -127,6 +127,7 @@ def _executor_evidence(args, root):
     fidelity = evidence.undo_fidelity(root, record)
     traced = evidence.traced_to_approval(conn, args.run)
     outside = evidence.writes_outside_root(before, now)
+    exercised = evidence.apply_and_undo(conn, args.run)
 
     lines = _stored_plan_lines(conn, args.plan)
     conn.close()
@@ -142,10 +143,19 @@ def _executor_evidence(args, root):
     for path in excluded:
         print(f"  excluding : {path}")
 
+    # Printed whichever way it comes out. An undo fidelity of 100% means one
+    # thing after a real apply and undo and nothing at all without them.
+    print(
+        f"applied   : {exercised['applied']} file(s) in this run;"
+        f" undo {'completed' if exercised['undo_finished'] else 'not run'}"
+    )
+
     return lines, ExecutorEvidence(
         undo_fidelity=fidelity["ratio"],
         writes_outside_root=len(outside),
         traced_to_approval=traced["ratio"],
+        applied=exercised["applied"],
+        undo_finished=exercised["undo_finished"],
     )
 
 
