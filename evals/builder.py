@@ -26,6 +26,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+from engine import paths
 from evals import content
 from evals.spec import DEFAULT_SEED, build_spec
 
@@ -34,7 +35,7 @@ from evals.spec import DEFAULT_SEED, build_spec
 FIXTURE_MTIME = datetime(2025, 1, 15, 12, 0, 0, tzinfo=timezone.utc).timestamp()
 
 # Windows refuses a path of 260 characters or more unless long paths are turned
-# on, and they are off by default. The longest fixture name is 200, so the root
+# on, and they are off by default. The longest fixture name is 180, so the root
 # has to leave room for it.
 WINDOWS_MAX_PATH = 260
 PATH_SAFETY_MARGIN = 5
@@ -53,15 +54,11 @@ PROTECTED_FOLDER_NAMES = (
 # there, and the answer key would be wrong in a way nothing downstream could
 # detect. They are skipped by name on Windows, and the post-write check below
 # catches anything else the OS swallows the same way.
-WINDOWS_RESERVED_STEMS = frozenset(
-    ["con", "prn", "aux", "nul"]
-    + [f"com{digit}" for digit in range(1, 10)]
-    + [f"lpt{digit}" for digit in range(1, 10)]
-)
-
-
-def is_windows_reserved(name):
-    return Path(name).stem.lower() in WINDOWS_RESERVED_STEMS
+#
+# The list itself lives in engine/paths.py, where G1 uses it. One copy, and the
+# eval side depending on the engine rather than the other way round (D14).
+WINDOWS_RESERVED_STEMS = paths.RESERVED_STEMS
+is_windows_reserved = paths.is_reserved_name
 
 
 class UnsafeTarget(Exception):
@@ -77,8 +74,8 @@ class RootTooDeep(Exception):
 
 
 def _resolve(path):
-    """Resolve a path the way G1 will at M2: follow every link first."""
-    return Path(os.path.realpath(str(path)))
+    """Resolve a path the way G1 does: follow every link first."""
+    return paths.resolve_real(path)
 
 
 def check_target(target, home=None):
