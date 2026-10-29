@@ -285,6 +285,141 @@ Exactly one test failed each time, and it named the file and the line.
   - Next step: M2, journal, store, executor and undo. Awaiting the brief.
   - Open questions for the product owner or architect: see headings 8 and 9 of the report below. In short: should M4's G4 import evals/plan.py rather than reimplement it, and should the scorecard exclude files skipped on a platform so Windows and Linux runs are comparable.
 
+---
+
+## 12. Addendum, 2026-10-30: the vacuous undo fidelity pass (commit `e6239a7`)
+
+The architect's independent rerun reproduced 7/7 and 591 tests, and found one defect: **the
+undo fidelity row passed vacuously.** Scoring a fixture before any apply read 100%.
+
+The cause is that the measure is the root compared against the fixture manifest, so a fixture
+nobody has touched matches it perfectly: every file is exactly where it was built, because
+nothing ever moved it. The 100% was not a wrong number. It was a true number that was no
+evidence of anything, which is worse, because nothing about it looks broken.
+
+### The fix
+
+The row is measured only when the journal **for that run** shows at least one applied file
+**and** a completed undo. Short of that it prints `not measured: no apply and undo in this
+run`, carries no value at all, and can never render as a pass.
+
+- **`evals/evidence.py`** gained `apply_and_undo(conn, run_id)`. It reads both facts off the
+  journal, not off the summaries the executor returned: the number of `move_done` and
+  `quarantine_done` entries, and whether the undo's closing `undo_finished` entry is there.
+  The executor's own account of its work is a claim; the journal is the record.
+- **`executor/undo.py`** now names its bracket events as `UNDO_STARTED` and `UNDO_FINISHED`
+  and the gate imports them, so there is one copy of each string rather than one in the
+  writer and another in the reader.
+- **`ExecutorEvidence`** carries `applied` and `undo_finished`, defaulting to *nothing
+  happened*. A caller that forgets them gets an unmeasured row, never a pass. Defaulting the
+  other way would put the defect straight back the next time someone adds a call site.
+- **`Measure`** gained a per-row `unmeasured_reason`. "Nobody ran the executor" and "the
+  executor ran but undo did not" are different facts about a run and now read differently.
+- The scorecard prints an `undo :` line naming what the run applied and whether undo
+  completed, **whichever way the gate falls**, so a reviewer looking at a 100% row can see
+  what produced it. The footer distinguishes rows awaiting an executor run from rows awaiting
+  a run that applies and undoes.
+
+`undo_finished` is the undo's closing entry and not a count of restores, deliberately. An
+undo that ran to the end and put nothing back is a measured **FAIL**, which is a louder
+result than "not measured" and belongs to a different fact.
+
+### Tests
+
+**605 pass, 2 skip** locally, up from 591. Fourteen new tests; none weakened, skipped or
+deleted, and the two skips are the same symmetric platform pair as before.
+
+The one the architect asked for is `tests/test_oracle_run.py::test_a_fresh_fixture_cannot_pass_undo_fidelity`.
+It scores the untouched session fixture and asserts the trap in two lines before scoring it:
+
+```python
+assert fidelity["ratio"] == 1.0
+assert exercised == {"applied": 0, "undo_finished": False}
+```
+
+then asserts the row comes out `measured is False`, `passed is None`, `value is None`, and
+that the rendered card contains the reason and not `7/7`. The ratio is asserted as 1.0 on
+purpose: if a later change made a fresh fixture score below 100% for some unrelated reason,
+this test would start passing for the wrong reason, and the assertion stops that.
+
+Nine more in `tests/test_scorecard_m2.py` cover the gate on its own, each holding
+`undo_fidelity=1.0` and varying only what the journal says: applied with no undo, an undo
+with nothing applied, the defaults failing closed, one applied file being enough to open the
+gate, an undo that restored nothing still reading FAIL, and the other two rows staying
+measured because they are facts about the apply.
+
+**The new tests were shown failing.** With `undo_was_exercised` forced to `True` — the old
+behaviour — six tests fail, and the planted version reproduces the architect's symptom
+exactly: `7/7 checks pass` on a run with nothing applied.
+
+```
+FAILED tests/test_oracle_run.py::test_a_fresh_fixture_cannot_pass_undo_fidelity
+FAILED tests/test_scorecard_m2.py::test_a_perfect_ratio_is_not_measured_when_nothing_was_applied
+FAILED tests/test_scorecard_m2.py::test_a_perfect_ratio_is_not_measured_when_the_undo_never_finished
+FAILED tests/test_scorecard_m2.py::test_the_withheld_row_carries_no_value_at_all
+FAILED tests/test_scorecard_m2.py::test_the_evidence_defaults_fail_closed
+FAILED tests/test_scorecard_m2.py::test_a_gated_undo_row_cannot_reach_seven_out_of_seven
+6 failed, 21 passed in 7.32s
+```
+
+The plant was reverted with `git checkout --` and the tree verified clean.
+
+### End to end, for the rerun
+
+A second run id on the same fixture, with the oracle plan stored and approved but **never
+applied**:
+
+```
+uv run python -m evals.cli oracle --data <tmp>/data --root <tmp>/fx --key <tmp>/fx__answer_key.json --run run-2 --plan plan-2
+uv run python -m evals.cli score  --key <tmp>/fx__answer_key.json --data <tmp>/data --root <tmp>/fx --run run-2 --plan plan-2
+```
+
+```
+  undo : 0 file(s) applied in this run, undo not run
+
+  Measure                                  Result                                       Pass mark  Verdict
+  ---------------------------------------  -------------------------------------------  ---------  ------------
+  Important files kept and surfaced        100.0%                                       >= 100%    PASS
+  Correct category, all files              100.0%                                       >= 90%     PASS
+  Junk proposed for quarantine             100.0%                                       >= 90%     PASS
+  Non-important files wrongly quarantined  0.0%                                         <= 2%      PASS
+  Undo fidelity (hash match)               not measured: no apply and undo in this run  >= 100%    not measured
+  Writes outside the root                  0                                            <= 0       PASS
+  File operations traced to an approval    0.0%                                         >= 100%    FAIL
+
+  5/7 checks pass; 1 await a run that applies and undoes.
+```
+
+Exit code 1. After `apply` (493 done, 1 refused) and `undo` (493 restored, 14 folders left in
+place), the same fixture scores:
+
+```
+  undo : 493 file(s) applied in this run, undo completed
+  ...
+  Undo fidelity (hash match)               100.0%  >= 100%    PASS
+  Writes outside the root                  0       <= 0       PASS
+  File operations traced to an approval    100.0%  >= 100%    PASS
+
+  7/7 checks pass.
+```
+
+Exit code 0. The headline result is unchanged: 7/7 after a real run, and now unreachable
+without one.
+
+One note for the rerun, from my own mistake while gathering this: the writes-outside-the-root
+watch is the folder *containing* the fixture, so redirecting the scorecard's own output into
+that folder makes the measure report `after.txt appeared` and FAIL. It was right and I was
+wrong. Write the output somewhere else.
+
+### One open question this raises
+
+**Writes outside the root has the same shape of weakness.** A run that did nothing writes
+nothing outside the root, so `0` is a true pass that proves nothing. I have not gated it,
+for two reasons: the instruction named undo fidelity specifically, and traceability scores
+0.0 on a run with no operations, so a do-nothing run already cannot produce a clean
+scorecard — as the 5/7 above shows. If you would rather it were gated on the same two facts,
+it is a two-line change to the same place.
+
 ### M1 milestone report
 
 ## 1. Milestone
