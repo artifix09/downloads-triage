@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Optional
 
 from engine import journal, paths, store
+from executor import fault
 
 MOVE = "move"
 QUARANTINE = "quarantine"
@@ -172,7 +173,7 @@ def _verify(source, target, expected_sha256, expected_size):
 
 def _journal_outcome(
     conn, run_id, operation, event, *, actor, source, target, reason, guard_id,
-    file_hash, approval_id, note,
+    file_hash, approval_id, note, file_id,
 ):
     journal.append(
         conn,
@@ -184,18 +185,19 @@ def _journal_outcome(
         file_hash=file_hash,
         approval_id=approval_id,
         rule_or_guard_id=guard_id,
+        input_=file_id,
         output_=reason if note is None else f"{reason}: {note}",
     )
 
 
 def _refused(
     conn, run_id, operation, source, target, reason, *, approval_id,
-    guard_id=paths.GUARD_ID, actor="guard", note=None,
+    guard_id=paths.GUARD_ID, actor="guard", note=None, file_id=None,
 ):
     _journal_outcome(
         conn, run_id, operation, "refused", actor=actor, source=source,
         target=target, reason=reason, guard_id=guard_id, file_hash=None,
-        approval_id=approval_id, note=note,
+        approval_id=approval_id, note=note, file_id=file_id,
     )
     return Result(
         status=REFUSED,
@@ -210,12 +212,12 @@ def _refused(
 
 def _skipped(
     conn, run_id, operation, source, target, reason, *, approval_id,
-    guard_id=None, actor="executor", file_hash=None, note=None,
+    guard_id=None, actor="executor", file_hash=None, note=None, file_id=None,
 ):
     _journal_outcome(
         conn, run_id, operation, "skipped", actor=actor, source=source,
         target=target, reason=reason, guard_id=guard_id, file_hash=file_hash,
-        approval_id=approval_id, note=note,
+        approval_id=approval_id, note=note, file_id=file_id,
     )
     return Result(
         status=SKIPPED,
@@ -228,11 +230,14 @@ def _skipped(
     )
 
 
-def _failed(conn, run_id, operation, source, target, problem, *, approval_id, file_hash):
+def _failed(
+    conn, run_id, operation, source, target, problem, *, approval_id, file_hash,
+    file_id=None,
+):
     _journal_outcome(
         conn, run_id, operation, "failed", actor="executor", source=source,
         target=target, reason=problem, guard_id=None, file_hash=file_hash,
-        approval_id=approval_id, note=None,
+        approval_id=approval_id, note=None, file_id=file_id,
     )
     return Result(
         status=FAILED,
@@ -255,6 +260,7 @@ def apply_operation(
     expected_sha256=None,
     expected_size=None,
     record_quarantine=False,
+    file_id=None,
 ):
     """One file, through the whole sequence in this module's docstring."""
     source = Path(source)
@@ -264,26 +270,27 @@ def apply_operation(
     if reason is not None:
         return _refused(
             conn, run_id, operation, source, requested, reason,
-            approval_id=approval_id, note="source",
+            approval_id=approval_id, note="source", file_id=file_id,
         )
 
     reason = paths.check_target(root, requested)
     if reason is not None:
         return _refused(
             conn, run_id, operation, source, requested, reason,
-            approval_id=approval_id, note="target",
+            approval_id=approval_id, note="target", file_id=file_id,
         )
 
     if not source.exists():
         return _skipped(
             conn, run_id, operation, source, requested, MISSING,
-            approval_id=approval_id,
+            approval_id=approval_id, file_id=file_id,
         )
     if not source.is_file():
         return _skipped(
             conn, run_id, operation, source, requested, NOT_A_FILE,
             approval_id=approval_id,
             note="D13: sub-folders are never entered and never moved",
+            file_id=file_id,
         )
 
     if not same_volume(source, requested):
@@ -293,6 +300,7 @@ def apply_operation(
             actor="executor",
             note="a cross-volume move would have to be a copy, and tidying up"
             " afterwards would need a delete",
+            file_id=file_id,
         )
 
     actual_sha256 = sha256_of_file(source)
@@ -304,6 +312,7 @@ def apply_operation(
             approval_id=approval_id, guard_id="G9", actor="guard",
             file_hash=actual_sha256,
             note="the file has changed since the plan was approved",
+            file_id=file_id,
         )
 
     final, numbered = next_free_target(requested)
@@ -314,6 +323,7 @@ def apply_operation(
                 conn, run_id, operation, source, final, reason,
                 approval_id=approval_id,
                 note="the name G10 chose to avoid a clash",
+                file_id=file_id,
             )
 
     journal.append(
@@ -326,6 +336,7 @@ def apply_operation(
         file_hash=actual_sha256,
         approval_id=approval_id,
         rule_or_guard_id="G10" if numbered else None,
+        input_=file_id,
         output_="numbered by G10 to avoid a clash" if numbered else None,
     )
 
@@ -333,24 +344,26 @@ def apply_operation(
 
     try:
         _rename(source, final)
+        fault.after_rename()
     except PermissionError:
         return _skipped(
             conn, run_id, operation, source, final, LOCKED,
             approval_id=approval_id, file_hash=actual_sha256,
             note="docs/03: a locked file is skipped and listed",
+            file_id=file_id,
         )
     except OSError as error:
         return _failed(
             conn, run_id, operation, source, final,
             f"{type(error).__name__}: {error}",
-            approval_id=approval_id, file_hash=actual_sha256,
+            approval_id=approval_id, file_hash=actual_sha256, file_id=file_id,
         )
 
     problem = _verify(source, final, actual_sha256, actual_size)
     if problem is not None:
         return _failed(
             conn, run_id, operation, source, final, problem,
-            approval_id=approval_id, file_hash=actual_sha256,
+            approval_id=approval_id, file_hash=actual_sha256, file_id=file_id,
         )
 
     journal.append(
@@ -363,6 +376,7 @@ def apply_operation(
         file_hash=actual_sha256,
         approval_id=approval_id,
         rule_or_guard_id="G10" if numbered else None,
+        input_=file_id,
     )
 
     if record_quarantine:

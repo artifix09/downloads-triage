@@ -19,6 +19,8 @@ from __future__ import annotations
 import errno
 import os
 
+from engine import journal
+
 EXIT_AFTER = "TRIAGE_FAULT_EXIT_AFTER"
 DISK_FULL_AFTER = "TRIAGE_FAULT_DISK_FULL_AFTER"
 SWITCHES = (EXIT_AFTER, DISK_FULL_AFTER)
@@ -47,8 +49,25 @@ def describe():
     return f"fault injection active: {state['switch']} after {state['after']}"
 
 
+def announce(conn, run_id):
+    """The first thing a run with a fault armed writes down.
+
+    A simulated failure that left no trace would make every journal suspect: a
+    reader a week later could not tell it from a real one.
+    """
+    note = describe()
+    if note is None:
+        return None
+    return journal.append(
+        conn, run_id, actor="executor", event="fault_injection_active", output_=note
+    )
+
+
 def before_operation(completed):
-    """Raise instead of writing, once enough operations have gone through."""
+    """Raise instead of writing, once enough operations have gone through.
+
+    Before any write, so a disk-full halt never leaves a half-done operation.
+    """
     state = armed()
     if state is None or state["switch"] != DISK_FULL_AFTER:
         return
@@ -56,10 +75,23 @@ def before_operation(completed):
         raise DiskFull(errno.ENOSPC, "simulated disk full (fault injection)")
 
 
-def after_operation(completed):
-    """Die, once enough operations have gone through."""
+_renames = 0
+
+
+def after_rename():
+    """Die between the move and the entry that records it.
+
+    This is the one moment a crash is genuinely dangerous: the file has moved
+    and the journal does not know yet. It is the moment the write-ahead intent
+    exists for, so it is the moment the crash test has to reproduce. Anywhere
+    else and recovery would have nothing to recover.
+    """
+    global _renames
+
     state = armed()
     if state is None or state["switch"] != EXIT_AFTER:
         return
-    if completed >= state["after"]:
+
+    _renames += 1
+    if _renames > state["after"]:
         os._exit(EXIT_CODE)

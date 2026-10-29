@@ -2,6 +2,10 @@
 
     python -m evals.cli logical-hash
     python -m evals.cli build --seed 1729 --out <empty temp folder>
+    python -m evals.cli apply --data <folder> --root <fixture> --run <id> --plan <id>
+    python -m evals.cli undo  --data <folder> --root <fixture> --run <id>
+    python -m evals.cli recover --data <folder> --root <fixture> --run <id>
+                               --plan <id> --mode finish|undo
     python -m evals.cli score --key <answer key> [--mode rule-only]
 
 `build` refuses any target that is not safe and empty, so pointing it at a real
@@ -15,7 +19,11 @@ import json
 import sys
 from pathlib import Path
 
+from engine import journal, store
 from evals import builder
+from executor import apply as apply_module
+from executor import recovery
+from executor import undo as undo_module
 from evals.answer_key import (
     answer_key_path_for,
     build_answer_key,
@@ -82,6 +90,69 @@ def cmd_score(args):
     return 0
 
 
+def _summarise_apply(summary):
+    print(f"done     : {len(summary['done'])}")
+    print(f"skipped  : {len(summary['skipped'])}")
+    print(f"refused  : {len(summary['refused'])}")
+    print(f"failed   : {len(summary['failed'])}")
+    print(f"kept     : {len(summary['kept'])}")
+    if summary["halted"]:
+        print(f"HALTED   : {summary['halt_reason']}")
+
+
+def _summarise_undo(summary):
+    print(f"restored   : {len(summary['restored'])}")
+    print(f"left alone : {len(summary['left_alone'])}")
+    for item in summary["left_alone"]:
+        print(f"  - {item['file_id']}: {item['reason']}")
+    print(f"folders left in place (undo has no delete): {len(summary['folders_left'])}")
+    for folder in summary["folders_left"]:
+        print(f"  - {folder}")
+
+
+def cmd_apply(args):
+    conn = store.connect(args.data)
+    try:
+        summary = apply_module.apply_plan(conn, args.run, args.plan, args.root)
+    except (apply_module.NotApproved, apply_module.PlanChangedSinceApproval) as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return 2
+    _summarise_apply(summary)
+    print(f"journal  : {'intact' if not journal.verify_chain(conn, args.run) else 'TAMPERED'}")
+    conn.close()
+    return 1 if summary["halted"] else 0
+
+
+def cmd_undo(args):
+    conn = store.connect(args.data)
+    if args.file_id:
+        summary = undo_module.undo_file_ids(
+            conn, args.run, args.root, args.file_id, redo=args.redo
+        )
+    else:
+        summary = undo_module.undo_run(conn, args.run, args.root, redo=args.redo)
+    _summarise_undo(summary)
+    print(f"journal  : {'intact' if not journal.verify_chain(conn, args.run) else 'TAMPERED'}")
+    conn.close()
+    return 0
+
+
+def cmd_recover(args):
+    conn = store.connect(args.data)
+    pending = recovery.pending_intents(conn, args.run)
+    print(f"pending operations from a previous run: {len(pending)}")
+    for intent in pending:
+        print(f"  - {intent['input']} ({intent['event']})")
+
+    if args.mode == "finish":
+        _summarise_apply(recovery.finish(conn, args.run, args.plan, args.root))
+    else:
+        _summarise_undo(recovery.undo(conn, args.run, args.root))
+    print(f"journal  : {'intact' if not journal.verify_chain(conn, args.run) else 'TAMPERED'}")
+    conn.close()
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="evals.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -94,6 +165,33 @@ def main(argv=None):
     build_parser.add_argument("--out", required=True)
     build_parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     build_parser.set_defaults(func=cmd_build)
+
+    apply_parser = sub.add_parser("apply", help="apply an approved plan")
+    apply_parser.add_argument("--data", required=True, help="the store's folder")
+    apply_parser.add_argument("--root", required=True, help="the fixture root")
+    apply_parser.add_argument("--run", required=True)
+    apply_parser.add_argument("--plan", required=True)
+    apply_parser.set_defaults(func=cmd_apply)
+
+    undo_parser = sub.add_parser("undo", help="undo a run, or named plan lines")
+    undo_parser.add_argument("--data", required=True)
+    undo_parser.add_argument("--root", required=True)
+    undo_parser.add_argument("--run", required=True)
+    undo_parser.add_argument("--file-id", action="append", default=[])
+    undo_parser.add_argument(
+        "--redo", action="store_true", help="undo a previous undo"
+    )
+    undo_parser.set_defaults(func=cmd_undo)
+
+    recover_parser = sub.add_parser(
+        "recover", help="finish or undo a run that was interrupted"
+    )
+    recover_parser.add_argument("--data", required=True)
+    recover_parser.add_argument("--root", required=True)
+    recover_parser.add_argument("--run", required=True)
+    recover_parser.add_argument("--plan", required=True)
+    recover_parser.add_argument("--mode", choices=("finish", "undo"), default="finish")
+    recover_parser.set_defaults(func=cmd_recover)
 
     score_parser = sub.add_parser("score", help="score the baseline plan")
     score_parser.add_argument("--key", required=True)
