@@ -7,6 +7,26 @@ Every action is journaled, and every action can be undone.
 The design in `docs/` is the source of truth. Start with [CLAUDE.md](CLAUDE.md), which
 gives the reading order, the non-negotiable safety rules and the stack.
 
+## First-time setup
+
+After cloning, point git at the repository's hooks:
+
+```
+git config core.hooksPath .githooks
+```
+
+`core.hooksPath` lives in `.git/config`, which is not committed, so every clone needs
+this once. It enables `.githooks/pre-push`, which refuses any push to `main`. Until it is
+set, the PreToolUse hook in `.claude/settings.json` refuses `git push` outright.
+
+Then, with [uv](https://docs.astral.sh/uv/) installed and nothing else:
+
+```
+uv run pytest
+```
+
+uv fetches Python 3.12 and the locked dependencies on first run.
+
 | Doc | What it holds |
 |-----|---------------|
 | [docs/01-product-and-scope.md](docs/01-product-and-scope.md) | Problem, users, scope, categories, actions |

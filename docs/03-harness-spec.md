@@ -10,6 +10,8 @@
 
 Executor operations (move, rename, quarantine, restore) are not tools. The agent cannot reach them.
 
+File id: M1 interim; M3 maps to scan ids. The eval fixture has no scanner yet, so at M1 a plan line's file id is the file name, which is unique within the fixture. From M3 the id is the one scan_folder hands out, and the eval runner maps between the two.
+
 ## Guards (code, not prompt)
 - G1 Scope lock: resolve the real path, following links and junctions. Refuse anything outside Downloads.
 - G2 Tool allowlist: only the four tools above.

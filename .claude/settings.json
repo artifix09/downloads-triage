@@ -85,5 +85,21 @@
       "PowerShell(winget install *)",
       "PowerShell(Install-Module *)"
     ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_paths.py\"",
+            "onFailure": "block",
+            "timeout": 15,
+            "statusMessage": "Checking the command against the protected folders"
+          }
+        ]
+      }
+    ]
   }
 }
