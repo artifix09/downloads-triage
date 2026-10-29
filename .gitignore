@@ -32,3 +32,6 @@ Thumbs.db
 # Secrets (the cloud model switch is off by default; a key must never be committed)
 .env
 .env.*
+
+# The architect's handoff kit, copied in by hand each milestone. Not project source.
+handoff-kit/

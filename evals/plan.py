@@ -8,6 +8,12 @@ Renaming is off by default (D9, D12). A plan line may carry a new name and the
 schema keeps the rename actions, but `rename_enabled` defaults to false and
 `validate_line` refuses a renaming line while it is off, with the reason G4
 will use.
+
+TEMPORARY, DELETED AT M4 (D14). `validate_line` below is a second copy of logic
+that belongs to G4 in the engine. At M4 the engine's G4 becomes the only copy,
+the eval runner imports it, and `validate_line` is deleted in that same pull
+request. Until then this file is the eval side's own check, and the eval side
+may depend on the engine, never the other way round.
 """
 
 from __future__ import annotations
