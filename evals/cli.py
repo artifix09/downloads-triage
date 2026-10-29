@@ -38,10 +38,7 @@ from evals.scorecard import ExecutorEvidence, render_scorecard, score_plan
 from evals.spec import DEFAULT_SEED, LOGICAL_MANIFEST_SHA256, logical_manifest_sha256
 
 
-def _sidecar(root, suffix):
-    """A file that lives beside the fixture root, never inside it."""
-    root = Path(root)
-    return root.parent / f"{root.name}__{suffix}"
+_sidecar = evidence.sidecar
 
 
 def cmd_logical_hash(args):
@@ -77,7 +74,9 @@ def cmd_build(args):
     # them, the junction's target folder included, is watched.
     root = Path(record["root"])
     before_path = evidence.write_snapshot(
-        evidence.snapshot(root.parent, exclude=[root]),
+        evidence.snapshot(
+            root.parent, exclude=evidence.watch_exclusions(root)
+        ),
         _sidecar(root, "outside_before.json"),
     )
 
@@ -122,7 +121,8 @@ def _executor_evidence(args, root):
         _sidecar(root, "manifest.json").read_text(encoding="utf-8")
     )
     before = evidence.load_snapshot(_sidecar(root, "outside_before.json"))
-    now = evidence.snapshot(root.parent, exclude=[root])
+    excluded = evidence.watch_exclusions(root, data_dir=args.data)
+    now = evidence.snapshot(root.parent, exclude=excluded)
 
     fidelity = evidence.undo_fidelity(root, record)
     traced = evidence.traced_to_approval(conn, args.run)
@@ -137,6 +137,10 @@ def _executor_evidence(args, root):
         print(f"  wrong hash  : {name}", file=sys.stderr)
     for problem in outside:
         print(f"  outside root: {problem}", file=sys.stderr)
+
+    print(f"watching  : {root.parent}")
+    for path in excluded:
+        print(f"  excluding : {path}")
 
     return lines, ExecutorEvidence(
         undo_fidelity=fidelity["ratio"],

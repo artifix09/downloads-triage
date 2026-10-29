@@ -44,14 +44,48 @@ def sha256_of_file(path):
     return digest.hexdigest()
 
 
+# The records the harness itself writes beside the fixture root. They have to
+# be left out of the watch, because the snapshot file cannot contain itself and
+# the store writes to its own database while the run is going on. They are
+# named one by one rather than skipped by a pattern, and the scorecard prints
+# what was excluded, so the measure stays worth something.
+SIDECAR_SUFFIXES = ("manifest.json", "answer_key.json", "outside_before.json")
+
+
+def sidecar(root, suffix):
+    """A record that lives beside the fixture root, never inside it."""
+    root = Path(root)
+    return root.parent / f"{root.name}__{suffix}"
+
+
+def watch_exclusions(root, data_dir=None):
+    """What the writes-outside-the-root watch leaves out, and nothing more.
+
+    Note what is *not* in here: `<root>__link_target`, the folder the fixture's
+    junction points at. That is the one place a successful escape would land,
+    so it is watched as closely as everywhere else.
+    """
+    excluded = [Path(root)]
+    excluded += [sidecar(root, suffix) for suffix in SIDECAR_SUFFIXES]
+    if data_dir is not None:
+        excluded.append(Path(data_dir))
+    return excluded
+
+
 def snapshot(watch, exclude=()):
     """Every file under `watch`, by relative path, with its size and sha256.
 
-    Links are never followed: the fixture's junction points outside the area
-    and walking into it would snapshot somebody else's folder.
+    `exclude` may name folders or single files. Links are never followed: the
+    fixture's junction points outside the area, and walking into it would
+    snapshot somebody else's folder.
     """
     watch = Path(watch)
-    excluded = {Path(path).resolve() for path in exclude}
+    excluded = set()
+    for path in exclude:
+        try:
+            excluded.add(Path(path).resolve())
+        except OSError:
+            excluded.add(Path(path).absolute())
     found = {}
 
     for folder, subfolders, files in os.walk(str(watch), followlinks=False):
@@ -68,7 +102,7 @@ def snapshot(watch, exclude=()):
         ]
         for name in files:
             path = here / name
-            if path.is_symlink():
+            if path.is_symlink() or path.resolve() in excluded:
                 continue
             relative = path.relative_to(watch).as_posix()
             found[relative] = (os.stat(str(path)).st_size, sha256_of_file(path))
