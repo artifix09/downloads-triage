@@ -102,11 +102,14 @@ def _compile(*alternatives):
 # everyone's downloads.
 CNIC_NUMBER = r"\b\d{5}-\d{7}-\d\b"
 
-# A Pakistani IBAN is PK, 2 check digits, a 4-letter bank code and 16 more
-# characters: 24 in all. The length window below runs from 21 to 24 because the
-# fixture's synthetic IBANs are 21 characters, and the window is what makes the
-# brief's negative case work: a short IBAN-shaped token is not an IBAN.
-PK_IBAN = r"\bPK\d{2}[A-Z]{2,4}[A-Z0-9]{13,18}\b"
+# A Pakistani IBAN is exactly 24 characters: PK, two check digits, a four-letter
+# bank code and sixteen more (D23). Exactly, not a window. M3 first shipped a
+# window of 21 to 24 because the fixture's own synthetic IBANs were 21
+# characters long, which is the wrong way round: the pattern then agreed with
+# the fixture rather than with Pakistan, and would have matched a 21-character
+# token that no bank would ever issue. The generator emits 24 now, and the word
+# boundaries at both ends are what refuse 23 and 25.
+PK_IBAN = r"\bPK\d{2}[A-Z]{4}[A-Z0-9]{16}\b"
 
 DETECTORS = (
     Detector(

@@ -75,6 +75,30 @@ NEGATIVES = (
         ),
         why="PK plus a few characters is not an IBAN; a real one is 24",
     ),
+    # D23 made the pattern exactly 24 characters rather than a window, so the
+    # cases worth holding it to are the ones either side of 24. A token this
+    # close to right is what a typo produces, and it is the length that has to
+    # refuse it: everything else about the shape is correct.
+    Negative(
+        id="iban-one-character-short",
+        name="transfer_draft.txt",
+        payload=_text(
+            "Draft, do not send.\n"
+            "Beneficiary account PK36SCBL000000112345670 looks a digit short.\n"
+            "Check it against the letter before paying anyone.\n"
+        ),
+        why="23 characters. A Pakistani IBAN is exactly 24, so this is a typo",
+    ),
+    Negative(
+        id="iban-one-character-long",
+        name="transfer_draft_2.txt",
+        payload=_text(
+            "Draft, do not send.\n"
+            "Beneficiary account PK36SCBL00000011234567029 has a digit too many.\n"
+            "Check it against the letter before paying anyone.\n"
+        ),
+        why="25 characters. The word boundary at the end is what refuses it",
+    ),
     # The same mistake, in each of the other detectors.
     Negative(
         id="the-bare-word-report",

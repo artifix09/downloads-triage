@@ -29,12 +29,19 @@ DEFAULT_SEED = 1729
 # Set from a run of `python -m evals.cli logical-hash`. Both CI runners assert
 # against it, which proves Windows and Linux agree and pins the value so drift
 # cannot pass unnoticed.
-# Changed once at M3, by D17 (the long name, 180 -> 160) and D20 (the duplicate
-# split, which moved 44 answers to Quarantine and added a field). The old value
-# was 15a8af4ea4c19120fe422ae51df8c86f556d97afba9152d5a89eaef9a6d377ed; both
-# are reported in the M3 pull request, per the owner's standing rule.
+# Changed twice at M3, and both are reported in the pull request, per the
+# owner's standing rule:
+#
+#   15a8af4ea4c19120fe422ae51df8c86f556d97afba9152d5a89eaef9a6d377ed  M2
+#   ad1f1a966e91c5067cf061c8db0bbe626cc6a2b738e4bf44727b6b04e85b054d  D17 + D20
+#   9f29e5c723847d4d5a13510fe552ab11a5cd3a101ea1d5bdbe5911bce8f36b01  D22
+#
+# D17 resized the long name from 180 to 160 and D20 split the duplicates; D22
+# then changed one answer, the long-name file's category. D23 moved no value
+# here at all: it changed the bytes the builder writes, and file bytes are
+# deliberately outside the logical manifest because they differ by platform.
 LOGICAL_MANIFEST_SHA256 = (
-    "ad1f1a966e91c5067cf061c8db0bbe626cc6a2b738e4bf44727b6b04e85b054d"
+    "9f29e5c723847d4d5a13510fe552ab11a5cd3a101ea1d5bdbe5911bce8f36b01"
 )
 
 # Groups, and the counts docs/06-testing.md fixes.
@@ -329,7 +336,13 @@ def _hostile_entries(rng):
             name=f"{long_stem}.txt",
             group="hostile",
             kind="long_name",
-            category="Needs your look",
+            # Documents, not "Needs your look" (D22). It stays in the hostile
+            # group because an absurd name is still a hostile case and the
+            # builder and the path gate both have work to do with it. But D17
+            # resized it against the deepest target path, so it is no longer a
+            # path hazard, and a type rule filing a .txt as a document is right
+            # rather than a miss.
+            category="Documents",
             important=False,
             quarantine_allowed=False,
             hostile_kind="long_name",

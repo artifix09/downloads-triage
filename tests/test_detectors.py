@@ -231,9 +231,77 @@ def test_a_short_iban_like_token_is_not_an_iban():
     assert detectors.flags_for_text("code PK12ABCD1234 here") == []
 
 
-def test_an_iban_of_a_plausible_length_is_an_iban():
-    flags = detectors.flags_for_text("IBAN PK36SCBL0000001123456702 please")
-    assert "finance.account" in [flag.detector_id for flag in flags]
+# D23: exactly 24 characters, not a window.
+#
+# These use text with no "IBAN", "account number" or "balance" in it, so the
+# only thing that can fire is the number pattern itself. With the keyword
+# present the tests would pass whatever the length rule did.
+
+
+def test_an_iban_of_exactly_twenty_four_characters_is_an_iban():
+    number = "PK36SCBL0000001123456702"
+    assert len(number) == 24
+
+    flags = detectors.flags_for_text(f"beneficiary {number} confirmed")
+    assert [flag.detector_id for flag in flags] == ["finance.account"]
+
+
+@pytest.mark.parametrize(
+    "number,length",
+    [
+        ("PK36SCBL000000112345670", 23),
+        ("PK36SCBL00000011234567029", 25),
+        ("PK12ABCD1234", 12),
+        ("PK36SCBL1234567890123456789012", 30),
+    ],
+)
+def test_an_iban_of_any_other_length_is_not_an_iban(number, length):
+    """23 and 25 are the ones that matter: a typo produces a token that is
+    right in every respect but its length, and M3's original 21-to-24 window
+    would have accepted several of these."""
+    assert len(number) == length
+    assert detectors.flags_for_text(f"beneficiary {number} confirmed") == []
+
+
+def test_the_pattern_requires_a_four_letter_bank_code():
+    """PK, two digits, four letters, sixteen more. A 24-character token with
+    the wrong shape is not an IBAN either."""
+    number = "PK3612340000001123456702"
+    assert len(number) == 24
+    assert detectors.flags_for_text(f"beneficiary {number} confirmed") == []
+
+
+def test_the_generator_and_the_detector_agree_about_the_length():
+    """The heart of D23. The generator used to emit 21 characters and the
+    pattern was widened to accept them, so the detector agreed with this
+    fixture rather than with Pakistan. Both numbers come from their own side
+    here, and they have to meet."""
+    import re
+
+    from evals import content as content_module
+
+    rng = random.Random(99)
+    for _ in range(50):
+        number = content_module.fake_iban(rng)
+        assert len(number) == content_module.IBAN_LENGTH == 24
+        assert re.fullmatch(detectors.PK_IBAN, number), number
+
+
+def test_a_fixture_bank_statement_is_flagged_by_its_iban_alone(tmp_path):
+    """Not by the word "IBAN" that happens to sit beside it."""
+    import re
+
+    entry, payload = rendered("bank_statement")
+    path = tmp_path / entry.name
+    path.write_bytes(payload)
+
+    from engine import text
+
+    body = text.extract(path, name=entry.name).text
+    found = re.search(detectors.PK_IBAN, body)
+
+    assert found is not None, "the statement should carry a well-formed IBAN"
+    assert len(found.group(0)) == 24
 
 
 # No overfitting.

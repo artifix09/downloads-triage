@@ -226,6 +226,30 @@ def test_the_long_name_is_a_fixed_length_on_every_platform():
     assert len(long_names[0]) == spec.LONG_NAME_LENGTH
 
 
+def test_the_long_name_file_is_a_document(request):
+    """D22. D17 resized this name against the deepest target path, so it is no
+    longer a path hazard: a type rule filing a .txt as a document is right, and
+    scoring that as a miss was scoring the planner for being correct.
+
+    It stays in the hostile group, because an absurdly long name is still an
+    awkward case for the builder and for G1 — only the expected answer moved.
+    """
+    entry = next(e for e in ENTRIES if e.hostile_kind == "long_name")
+
+    assert entry.category == "Documents"
+    assert entry.group == "hostile"
+    assert entry.important is False
+    assert entry.quarantine_allowed is False
+
+
+def test_the_other_hostile_kinds_still_need_a_person(request):
+    """The companion to D22: it moved one answer, not the group's."""
+    for entry in ENTRIES:
+        if entry.group != "hostile" or entry.hostile_kind == "long_name":
+            continue
+        assert entry.category == "Needs your look", entry.name
+
+
 # The cross-platform logical manifest.
 
 

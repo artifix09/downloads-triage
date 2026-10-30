@@ -28,8 +28,21 @@ def fake_cnic(rng):
     return f"9{rng.randrange(1000, 9999)}-{rng.randrange(1000000, 9999999)}-{rng.randrange(1, 9)}"
 
 
+# A Pakistani IBAN is exactly 24 characters: PK, two check digits, a four-letter
+# bank code and sixteen more (D23). The generator used to emit 21, and the
+# detector's length window was widened to accept them, which made the pattern
+# agree with this fixture rather than with Pakistan. TEST is used as the bank
+# code so no real institution is named.
+IBAN_LENGTH = 24
+
+
 def fake_iban(rng):
-    return f"PK{rng.randrange(10, 99)}TEST{rng.randrange(10**12, 10**13 - 1)}"
+    iban = f"PK{rng.randrange(10, 99)}TEST{rng.randrange(10**15, 10**16 - 1)}"
+    if len(iban) != IBAN_LENGTH:
+        raise AssertionError(
+            f"a fake IBAN must be {IBAN_LENGTH} characters, not {len(iban)}: {iban}"
+        )
+    return iban
 
 
 def fake_account(rng):
