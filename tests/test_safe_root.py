@@ -84,22 +84,38 @@ def test_a_shorter_root_allows_a_longer_name():
 # Refusing a root that is too deep.
 
 
+def _root_of_length(temp_area, length):
+    """A root whose *resolved* path is exactly `length` characters.
+
+    Measured after resolving, because that is what `refuse_deep_root` measures.
+    The two differ: on the Windows CI runner the resolved temporary path is
+    three characters longer than the one `mkdtemp` returned, so a root padded
+    against the unresolved length came out over the limit and these two tests
+    failed there and nowhere else.
+    """
+    base = paths.resolve_real(temp_area)
+    padding = length - len(str(base)) - 1
+    assert padding > 0, f"{base} is already too long to build this case in"
+
+    root = base / ("a" * padding)
+    assert len(str(paths.resolve_real(root))) == length
+    return root
+
+
 def test_a_root_at_the_limit_is_allowed(temp_area):
-    root = temp_area / ("a" * (safe_root.MAX_ROOT_LENGTH - len(str(temp_area)) - 1))
-    assert len(str(root)) == safe_root.MAX_ROOT_LENGTH
+    root = _root_of_length(temp_area, safe_root.MAX_ROOT_LENGTH)
     safe_root.refuse_deep_root(root, LONG_NAME_LENGTH)
 
 
 def test_a_root_one_character_over_the_limit_is_refused(temp_area):
-    root = temp_area / ("a" * (safe_root.MAX_ROOT_LENGTH - len(str(temp_area))))
-    assert len(str(root)) == safe_root.MAX_ROOT_LENGTH + 1
+    root = _root_of_length(temp_area, safe_root.MAX_ROOT_LENGTH + 1)
 
     with pytest.raises(safe_root.RootTooDeep) as refusal:
         safe_root.refuse_deep_root(root, LONG_NAME_LENGTH)
 
     message = str(refusal.value)
     assert str(safe_root.MAX_ROOT_LENGTH) in message
-    assert str(len(str(root))) in message
+    assert str(safe_root.MAX_ROOT_LENGTH + 1) in message
 
 
 def test_a_name_too_long_for_an_allowed_root_is_refused_too(temp_area):
