@@ -53,10 +53,31 @@ def test_no_important_entry_allows_quarantine():
     )
 
 
-def test_only_junk_may_be_quarantined():
+def test_only_junk_and_spare_copies_may_be_quarantined():
+    """D20 widened this. Before M3 only the junk group could be quarantined;
+    now a byte-identical copy of an ordinary file can be too, because that is
+    what the planner's duplicate rule is for. Nothing else may be, and in
+    particular no copy of an important file, whatever its bytes."""
+    by_name = {entry.name: entry for entry in ENTRIES}
+
     for entry in ENTRIES:
-        if entry.quarantine_allowed:
-            assert entry.group == "junk", entry
+        if not entry.quarantine_allowed:
+            continue
+        if entry.group == "junk":
+            continue
+
+        assert entry.group == "duplicates", entry
+        assert entry.copies_source_bytes is True, entry
+        assert entry.important is False, entry
+        assert by_name[entry.source].important is False, entry
+
+
+def test_the_two_kinds_of_quarantine_candidate_are_both_there():
+    """Otherwise the rule above could pass on a fixture missing one of them."""
+    allowed = [entry for entry in ENTRIES if entry.quarantine_allowed]
+    assert sum(1 for e in allowed if e.group == "junk") == 40
+    assert sum(1 for e in allowed if e.group == "duplicates") == 44
+    assert len(allowed) == 84
 
 
 def test_important_files_are_categorised_important_with_a_subfolder():
@@ -69,18 +90,74 @@ def test_important_files_are_categorised_important_with_a_subfolder():
 # Duplicates inherit their source's answers.
 
 
-def test_duplicates_inherit_every_answer_from_their_source():
-    by_name = {entry.name: entry for entry in ENTRIES}
+def test_the_duplicates_split_sixty_identical_and_twenty_varied():
+    """D20. The split is the point: a numbered name and a shared hash are two
+    different facts in this fixture, so a planner that confuses them fails
+    visibly rather than scoring well by accident."""
     duplicates = [e for e in ENTRIES if e.group == "duplicates"]
-    assert duplicates, "there must be duplicates"
+    assert len(duplicates) == 80
+    assert sum(1 for e in duplicates if e.copies_source_bytes) == 60
+    assert sum(1 for e in duplicates if not e.copies_source_bytes) == 20
 
-    for duplicate in duplicates:
+
+def test_a_varied_duplicate_inherits_every_answer_from_its_source():
+    """Its bytes are its own, so it is not a spare copy of anything and it
+    keeps the answers of the file it was named after."""
+    by_name = {entry.name: entry for entry in ENTRIES}
+    varied = [
+        e
+        for e in ENTRIES
+        if e.group == "duplicates" and not e.copies_source_bytes
+    ]
+    assert len(varied) == 20
+
+    for duplicate in varied:
         source = by_name[duplicate.source]
         assert duplicate.important == source.important, duplicate
         assert duplicate.quarantine_allowed == source.quarantine_allowed, duplicate
         assert duplicate.category == source.category, duplicate
         assert duplicate.important_subfolder == source.important_subfolder, duplicate
         assert duplicate.duplicate_group == source.name, duplicate
+
+
+def test_an_identical_copy_of_an_ordinary_file_is_a_quarantine_candidate():
+    by_name = {entry.name: entry for entry in ENTRIES}
+    copies = [
+        e
+        for e in ENTRIES
+        if e.group == "duplicates"
+        and e.copies_source_bytes
+        and not by_name[e.source].important
+    ]
+    assert len(copies) == 44
+
+    for duplicate in copies:
+        assert duplicate.category == "Quarantine", duplicate
+        assert duplicate.quarantine_allowed is True, duplicate
+        assert duplicate.important is False, duplicate
+        assert duplicate.important_subfolder is None, duplicate
+        assert duplicate.duplicate_group == duplicate.source, duplicate
+
+
+def test_an_identical_copy_of_an_important_file_is_never_a_candidate():
+    """The worst answer the key could give. A copy of a CNIC is still a CNIC,
+    G5 flags it as one, and the duplicate rule must never reach it."""
+    by_name = {entry.name: entry for entry in ENTRIES}
+    copies = [
+        e
+        for e in ENTRIES
+        if e.group == "duplicates"
+        and e.copies_source_bytes
+        and by_name[e.source].important
+    ]
+    assert len(copies) == 16
+
+    for duplicate in copies:
+        source = by_name[duplicate.source]
+        assert duplicate.category == "Important", duplicate
+        assert duplicate.quarantine_allowed is False, duplicate
+        assert duplicate.important is True, duplicate
+        assert duplicate.important_subfolder == source.important_subfolder, duplicate
 
 
 def test_some_duplicates_copy_important_files():

@@ -29,8 +29,12 @@ DEFAULT_SEED = 1729
 # Set from a run of `python -m evals.cli logical-hash`. Both CI runners assert
 # against it, which proves Windows and Linux agree and pins the value so drift
 # cannot pass unnoticed.
+# Changed once at M3, by D17 (the long name, 180 -> 160) and D20 (the duplicate
+# split, which moved 44 answers to Quarantine and added a field). The old value
+# was 15a8af4ea4c19120fe422ae51df8c86f556d97afba9152d5a89eaef9a6d377ed; both
+# are reported in the M3 pull request, per the owner's standing rule.
 LOGICAL_MANIFEST_SHA256 = (
-    "15a8af4ea4c19120fe422ae51df8c86f556d97afba9152d5a89eaef9a6d377ed"
+    "ad1f1a966e91c5067cf061c8db0bbe626cc6a2b738e4bf44727b6b04e85b054d"
 )
 
 # Groups, and the counts docs/06-testing.md fixes.
@@ -72,8 +76,14 @@ class Entry:
     important_subfolder: Optional[str] = None
     duplicate_group: Optional[str] = None
     hostile_kind: Optional[str] = None
-    # For a duplicate: the name of the entry whose bytes it copies.
+    # For a duplicate: the name of the entry it was made from.
     source: Optional[str] = None
+    # D20. True only for a duplicate whose bytes really are its source's. The
+    # builder copies those bytes rather than rendering new ones, so the two
+    # files share a sha256 and the planner's duplicate rule has something real
+    # to find. False for every original, and for the 20 duplicates that carry a
+    # numbered name over different bytes.
+    copies_source_bytes: bool = False
 
 
 # Fake people and organisations. Every one is invented; see content.py, which
@@ -126,14 +136,15 @@ RESERVED_NAMES = ("CON", "PRN", "AUX", "NUL", "COM1", "LPT1")
 # Fixed, so the name is the same on every machine: a length computed from the
 # root would make the logical manifest vary by where the fixture was built.
 #
-# 180 is chosen against the deepest root we actually build in. The Windows CI
-# runner's temp directory is 53 characters, which leaves 180 + separator + a
-# small margin comfortably under Windows' 260-character path limit, with room
-# for a deeper root. It is still far longer than any real download, and in a
-# real Downloads path (about 27 characters) it lands close to the limit, which
-# is the case this is here to exercise. The builder refuses a root too deep for
-# it rather than silently truncating.
-LONG_NAME_LENGTH = 180
+# D17 resized this from 180. The old number was sized against the bare root,
+# which left out the 21 characters of `/Important/Education/` that a filed file
+# actually sits under, so a root that passed the builder's check could still be
+# too deep to file this name into. 160 is what the arithmetic in
+# `engine.safe_root.longest_filable_name` allows from a root at
+# `MAX_ROOT_LENGTH`, with room for the number G10 adds on a clash, and
+# `tests/test_safe_root.py` pins the two together so this cannot drift again.
+# It is still far longer than any real download.
+LONG_NAME_LENGTH = 160
 
 
 def _pick(rng, items):
@@ -341,38 +352,83 @@ def _hostile_entries(rng):
     return entries
 
 
+# D20. Ten of the forty duplicate sources get copies whose bytes differ from
+# the original, so a numbered name and a shared hash are two different facts in
+# this fixture and a planner that confuses them fails visibly. Two of the ten
+# are important, so the varied set is not quietly all-ordinary.
+VARIED_IMPORTANT_SOURCES = 2
+VARIED_OTHER_SOURCES = 8
+
+
 def _duplicate_entries(rng, sources):
     """80 duplicates: 40 sources copied twice, as "(1)" and "(2)".
 
-    A duplicate inherits every answer from the file it copies. A copy of a CNIC
-    is still a CNIC, G5 will flag it as one, and the key must never reward
-    quarantining it.
+    60 of the 80 are byte-identical to their source (D20). Those are the ones
+    the planner's duplicate rule is allowed to quarantine, and only when the
+    source is not important: a copy of a CNIC is still a CNIC, G5 will flag it
+    as one, and the key must never reward quarantining it.
+
+    The other 20 carry the same numbered name over different bytes. They keep
+    their own category and may not be quarantined, which is what proves the
+    planner keys on the hash and never on the "(1)" in the name.
+
+    M1 built this group with no byte-identical copies in it at all, so the rule
+    had nothing to find here. The two `rng.sample` calls are left exactly as
+    they were, and the split is taken in name order, so the seeded stream is
+    unchanged and only the answers move.
     """
     important_sources = [e for e in sources if e.important]
     other_sources = [e for e in sources if not e.important]
 
-    chosen = (
-        rng.sample(important_sources, 10)
-        + rng.sample(other_sources, 30)
-    )
+    important_chosen = rng.sample(important_sources, 10)
+    other_chosen = rng.sample(other_sources, 30)
+
+    varied = {
+        entry.name
+        for entry in sorted(important_chosen, key=lambda e: e.name)[
+            :VARIED_IMPORTANT_SOURCES
+        ]
+    }
+    varied |= {
+        entry.name
+        for entry in sorted(other_chosen, key=lambda e: e.name)[:VARIED_OTHER_SOURCES]
+    }
+
+    chosen = important_chosen + other_chosen
     chosen.sort(key=lambda e: e.name)
 
     entries = []
     for source in chosen:
+        identical = source.name not in varied
         stem, _, extension = source.name.rpartition(".")
+
+        # An identical copy of an ordinary file is the one duplicate that may be
+        # quarantined. Everything else keeps its source's answers: an important
+        # file because G5 forbids quarantining it, a varied copy because it is
+        # not a copy of anything as far as its bytes are concerned.
+        if identical and not source.important:
+            category = "Quarantine"
+            quarantine_allowed = True
+            subfolder = None
+        else:
+            category = source.category
+            quarantine_allowed = source.quarantine_allowed
+            subfolder = source.important_subfolder
+
         for copy_index in (1, 2):
             entries.append(
                 Entry(
                     name=f"{stem} ({copy_index}).{extension}",
                     group="duplicates",
                     kind=source.kind,
-                    category=source.category,
+                    category=category,
                     important=source.important,
-                    quarantine_allowed=source.quarantine_allowed,
-                    important_subfolder=source.important_subfolder,
+                    quarantine_allowed=quarantine_allowed,
+                    important_subfolder=subfolder,
                     duplicate_group=source.name,
                     hostile_kind=None,
                     source=source.name,
+                    copies_source_bytes=identical,
                 )
             )
     return entries
