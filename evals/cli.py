@@ -4,11 +4,18 @@
     python -m evals.cli build --seed 1729 --out <empty temp folder>
     python -m evals.cli oracle --data <folder> --root <fixture> --key <answer key>
                                --run <id> --plan <id>
+    python -m evals.cli rules  --data <folder> --root <fixture>
+                               --run <id> --plan <id>
     python -m evals.cli apply --data <folder> --root <fixture> --run <id> --plan <id>
     python -m evals.cli undo  --data <folder> --root <fixture> --run <id>
     python -m evals.cli recover --data <folder> --root <fixture> --run <id>
                                --plan <id> --mode finish|undo
     python -m evals.cli score --key <answer key> [--mode rule-only]
+
+`oracle` files every file where the answer key says it belongs; `rules` runs
+the real thing, M3's scanner, detectors and rule-only planner, with no model.
+Both store a plan of scan ids and approve it, so `apply`, `undo` and `score`
+treat them alike.
 
 `build` refuses any target that is not safe and empty, so pointing it at a real
 folder by accident fails loudly rather than writing 500 files into it.
@@ -21,7 +28,8 @@ import json
 import sys
 from pathlib import Path
 
-from engine import journal, store
+from engine import flagging, journal, rules_planner, scan as scan_module, store
+from engine.guards import g5
 from evals import builder, evidence, oracle
 from executor import apply as apply_module
 from executor import recovery
@@ -34,7 +42,12 @@ from evals.answer_key import (
 )
 from evals.baseline import plan_everything_to_other
 from evals.plan import PlanLine
-from evals.scorecard import ExecutorEvidence, render_scorecard, score_plan
+from evals.scorecard import (
+    DetectorEvidence,
+    ExecutorEvidence,
+    render_scorecard,
+    score_plan,
+)
 from evals.spec import DEFAULT_SEED, LOGICAL_MANIFEST_SHA256, logical_manifest_sha256
 
 
@@ -100,6 +113,53 @@ def cmd_build(args):
     return 0
 
 
+def _scan_and_flag(conn, run_id, root):
+    """Node 1: scan the root once and run the detectors over it.
+
+    Both planners need it now. The oracle needs the scan because from M3 a plan
+    line names a scan id rather than a file name (docs/03), and the rule-only
+    planner needs the flags as well.
+    """
+    if store.get_run(conn, run_id) is None:
+        store.create_run(conn, run_id, root)
+
+    summary = scan_module.scan(conn, run_id, root)
+    flags = flagging.flag_scan(conn, run_id, root)
+
+    print(f"scanned  : {summary['files']} file(s) in {summary['pages']} page(s)")
+    print(
+        f"flagged  : {flags['flagged']} important"
+        f" ({flags['from_content']} from contents,"
+        f" {flags['needs_ocr']} name only, needs OCR at M6)"
+    )
+    if summary["skipped"]:
+        print(f"skipped  : {len(summary['skipped'])}")
+    print(f"folders  : {len(summary['folders'])} left as they are")
+
+    return summary, flags
+
+
+def _approve(conn, run_id, plan_id):
+    """G5 first, then the approval. Returns the digest, or None if refused."""
+    refusals = g5.check(conn, run_id, plan_id)
+    if refusals:
+        for refusal in refusals:
+            print(
+                f"  G5 refused line {refusal.line_no} ({refusal.name}):"
+                f" flagged by {', '.join(refusal.detector_ids)}",
+                file=sys.stderr,
+            )
+        return None
+
+    approval_id = f"{plan_id}-approval"
+    digest = store.approve_plan(
+        conn, approval_id, plan_id, approved_by="the eval runner"
+    )
+    print(f"approval : {approval_id}")
+    print(f"digest   : {digest}")
+    return digest
+
+
 def _stored_plan_lines(conn, plan_id):
     return [
         PlanLine(
@@ -130,7 +190,7 @@ def _executor_evidence(args, root):
     exercised = evidence.apply_and_undo(conn, args.run)
 
     lines = _stored_plan_lines(conn, args.plan)
-    conn.close()
+    names = store.names_by_scan_id(conn, args.run)
 
     for name in fidelity["missing"]:
         print(f"  not restored: {name}", file=sys.stderr)
@@ -150,12 +210,35 @@ def _executor_evidence(args, root):
         f" undo {'completed' if exercised['undo_finished'] else 'not run'}"
     )
 
-    return lines, ExecutorEvidence(
-        undo_fidelity=fidelity["ratio"],
-        writes_outside_root=len(outside),
-        traced_to_approval=traced["ratio"],
-        applied=exercised["applied"],
-        undo_finished=exercised["undo_finished"],
+    detectors = evidence.detector_evidence(conn, args.run, load_answer_key(args.key))
+    negatives = evidence.negative_set_flags()
+    conn.close()
+
+    for name in detectors["false_positive_names"]:
+        print(f"  false positive: {name}", file=sys.stderr)
+    for case in negatives["flagged_cases"]:
+        print(
+            f"  negative set flagged: {case['id']} by {case['detectors']}"
+            f" ({case['why']})",
+            file=sys.stderr,
+        )
+
+    return (
+        lines,
+        names,
+        ExecutorEvidence(
+            undo_fidelity=fidelity["ratio"],
+            writes_outside_root=len(outside),
+            traced_to_approval=traced["ratio"],
+            applied=exercised["applied"],
+            undo_finished=exercised["undo_finished"],
+        ),
+        DetectorEvidence(
+            false_positives=detectors["false_positives"],
+            non_important_inspected=detectors["non_important_inspected"],
+            negative_flags=negatives["flagged"],
+            negative_cases=negatives["cases"],
+        ),
     )
 
 
@@ -170,17 +253,29 @@ def cmd_score(args):
                 file=sys.stderr,
             )
             return 2
-        lines, executor = _executor_evidence(args, Path(args.root))
+        lines, names, executor, detectors = _executor_evidence(
+            args, Path(args.root)
+        )
     else:
-        lines, executor = plan_everything_to_other(key), None
+        lines, names, executor, detectors = (
+            plan_everything_to_other(key),
+            None,
+            None,
+            None,
+        )
 
-    result = score_plan(lines, key, executor=executor)
+    result = score_plan(
+        lines, key, executor=executor, names_by_file_id=names, detectors=detectors
+    )
     print(render_scorecard(result, mode=args.mode, seed=key["seed"]))
 
+    # `passed is False`, not `not passed`. An informational row is measured and
+    # has no pass mark, so `passed` is None, and `not None` is true: written the
+    # other way this exits 1 on a scorecard whose every gated row says PASS.
     failed = [
         measure
         for measure in result["measures"]
-        if measure.measured and not measure.passed
+        if measure.measured and measure.passed is False
     ]
     return 1 if failed else 0
 
@@ -189,21 +284,47 @@ def cmd_oracle(args):
     key = load_answer_key(args.key)
     conn = store.connect(args.data)
 
-    if store.get_run(conn, args.run) is None:
-        store.create_run(conn, args.run, args.root)
-
-    rows = oracle.plan_rows(key, args.root)
-    stats = oracle.write_plan(conn, args.run, args.plan, rows)
-    digest = store.approve_plan(
-        conn, f"{args.plan}-approval", args.plan, approved_by="the eval runner"
-    )
-
     print(f"run      : {args.run}")
+    _scan_and_flag(conn, args.run, args.root)
+
+    rows = oracle.plan_rows(
+        key, args.root, store.scan_ids_by_name(conn, args.run)
+    )
+    stats = oracle.write_plan(conn, args.run, args.plan, rows)
+
     print(f"plan     : {stats['plan_id']} ({stats['lines']} lines)")
     print(f"moves    : {stats['moves']}")
     print(f"quarantine: {stats['quarantines']}")
-    print(f"approval : {args.plan}-approval")
-    print(f"digest   : {digest}")
+
+    if _approve(conn, args.run, args.plan) is None:
+        conn.close()
+        return 3
+
+    conn.close()
+    return 0
+
+
+def cmd_rules(args):
+    """The rule-only loop: scan, flag, plan from rules, approve."""
+    conn = store.connect(args.data)
+
+    print(f"run      : {args.run}")
+    _scan_and_flag(conn, args.run, args.root)
+
+    rows = rules_planner.plan_rows(conn, args.run, args.root)
+    stats = rules_planner.write_plan(conn, args.run, args.plan, rows)
+
+    print(f"plan     : {stats['plan_id']} ({stats['lines']} lines)")
+    print(f"moves    : {stats['moves']}")
+    print(f"quarantine: {stats['quarantines']}")
+    print("by rule  :")
+    for rule_id, count in sorted(stats["by_rule"].items()):
+        print(f"  {count:5d}  {rule_id}")
+
+    if _approve(conn, args.run, args.plan) is None:
+        conn.close()
+        return 3
+
     conn.close()
     return 0
 
@@ -320,6 +441,15 @@ def main(argv=None):
     oracle_parser.add_argument("--run", default="run-1")
     oracle_parser.add_argument("--plan", default="plan-1")
     oracle_parser.set_defaults(func=cmd_oracle)
+
+    rules_parser = sub.add_parser(
+        "rules", help="scan, flag, plan from rules and approve, with no model"
+    )
+    rules_parser.add_argument("--data", required=True)
+    rules_parser.add_argument("--root", required=True)
+    rules_parser.add_argument("--run", default="run-1")
+    rules_parser.add_argument("--plan", default="plan-1")
+    rules_parser.set_defaults(func=cmd_rules)
 
     score_parser = sub.add_parser(
         "score",

@@ -95,9 +95,11 @@ def test_executor_measures_appear_in_the_printed_table():
 
 
 def test_a_perfect_plan_passes_every_measured_check():
+    """Informational rows are skipped: they carry a number worth knowing and no
+    pass mark to judge it against, so `passed` is None by design."""
     result = score_plan(_perfect_plan(KEY), KEY)
     for measure in result["measures"]:
-        if measure.measured:
+        if measure.measured and not measure.informational:
             assert measure.passed is True, measure.name
 
 
