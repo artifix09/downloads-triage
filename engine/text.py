@@ -1,0 +1,182 @@
+"""Get text out of a file, for the detectors, and nothing more than that.
+
+Four sources, and the file's own name is always one of them: a file called
+`cnic_scan_of_mine.pdf` with an unreadable body is still worth flagging, and
+for an image the name is all there is until M6 brings OCR.
+
+    name    the name, with its separators read as spaces
+    txt     decoded, with the encoding guessed in a fixed order
+    docx    the standard library's zipfile and ElementTree
+    pdf     pypdf (D21)
+
+Three things this deliberately does not do.
+
+**It does not open an archive.** A `.zip` gets its name read and nothing else.
+Reading inside an archive to decide where to file it would be reading contents
+nobody asked us to read, and it is the kind of helpfulness that turns into a
+privacy incident. `.docx` is the exception, and only because a Word document
+*is* a zip: the one member read is `word/document.xml`, which is the document
+the person would have expected us to read.
+
+**It does not guess from content.** A file with no recognisable type gets its
+name read. Sniffing text out of arbitrary bytes produces mojibake that then
+matches patterns by accident, which is worse than finding nothing.
+
+**It never raises.** There are 500 files in a run and one of them being
+truncated, locked or hostile is ordinary. A failure comes back as
+`source="name"` with the error recorded, so the scan carries on and the journal
+says what happened.
+
+Everything is capped at `MAX_CHARS`. A detector looking for a CNIC does not
+need a 2 GB text file read into memory, and a cap is also what stops a crafted
+file from making the scan expensive.
+"""
+
+from __future__ import annotations
+
+import xml.etree.ElementTree as ElementTree
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from engine import filetype
+
+# Enough for the first pages of a real document, far more than any pattern
+# here needs, and small enough that 500 of them is nothing.
+MAX_CHARS = 20_000
+
+# How many pages of a PDF to read. A bank statement puts the account number on
+# page one; a hundred-page PDF is not worth the time.
+MAX_PDF_PAGES = 5
+
+# Word's main document part, and the namespace its paragraphs and runs live in.
+DOCX_DOCUMENT = "word/document.xml"
+DOCX_NAMESPACE = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+TEXT_TYPES = frozenset({"txt", "md", "csv", "log", "ini", "json", "xml", "rtf"})
+DOCX_TYPES = frozenset({"docx"})
+PDF_TYPES = frozenset({"pdf"})
+IMAGE_CATEGORY = "Images"
+
+# Tried in order. utf-8 first because it is almost always right; cp1252 next
+# because it is what Windows writes; latin-1 last because it cannot fail, so
+# there is always an answer.
+ENCODINGS = ("utf-8", "cp1252", "latin-1")
+
+SEPARATORS = str.maketrans({"_": " ", "-": " ", ".": " ", "(": " ", ")": " "})
+
+
+@dataclass(frozen=True)
+class Extracted:
+    """The text, where it came from, and what went wrong if anything did."""
+
+    text: str
+    source: str
+    error: Optional[str] = None
+    needs_ocr: bool = False
+
+
+def readable_name(name):
+    """The name with separators read as spaces.
+
+    So a pattern written as `lab report` matches `ChughtaiLab_lab_report_01.pdf`
+    without every pattern having to know about underscores.
+    """
+    return str(name).translate(SEPARATORS)
+
+
+def _decode(raw):
+    for encoding in ENCODINGS:
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1", errors="replace")
+
+
+def _from_txt(path):
+    with open(str(path), "rb") as handle:
+        return _decode(handle.read(MAX_CHARS * 4))
+
+
+def _from_docx(path):
+    """The main document part, through the standard library.
+
+    python-docx is an eval-only dependency and the engine may not import it
+    (docs/02), which is no loss: a Word document is a zip with one XML part in
+    it, and `itertext` over the paragraph elements is the whole job.
+    """
+    with zipfile.ZipFile(str(path)) as archive:
+        xml = archive.read(DOCX_DOCUMENT)
+
+    root = ElementTree.fromstring(xml)
+    paragraphs = []
+
+    for paragraph in root.iter(f"{DOCX_NAMESPACE}p"):
+        runs = [node.text or "" for node in paragraph.iter(f"{DOCX_NAMESPACE}t")]
+        line = "".join(runs).strip()
+        if line:
+            paragraphs.append(line)
+        if sum(len(item) for item in paragraphs) > MAX_CHARS:
+            break
+
+    return "\n".join(paragraphs)
+
+
+def _from_pdf(path):
+    from pypdf import PdfReader
+
+    reader = PdfReader(str(path))
+    pages = []
+
+    for page in reader.pages[:MAX_PDF_PAGES]:
+        pages.append(page.extract_text() or "")
+        if sum(len(item) for item in pages) > MAX_CHARS:
+            break
+
+    return "\n".join(pages)
+
+
+def extract(path, *, name=None, extension_type=None):
+    """The text for one file: always its name, plus its body where we can.
+
+    Never raises. A body we cannot read comes back as `source="name"` with the
+    error recorded, because one unreadable file among 500 is ordinary and a
+    scan that stopped for it would be useless.
+    """
+    path = Path(path)
+    name = name if name is not None else path.name
+    extension = (
+        extension_type if extension_type is not None else filetype.extension_type(name)
+    )
+
+    heading = readable_name(name)
+    needs_ocr = filetype.category_for_type(extension) == IMAGE_CATEGORY
+
+    if extension in TEXT_TYPES:
+        reader, source = _from_txt, "txt"
+    elif extension in DOCX_TYPES:
+        reader, source = _from_docx, "docx"
+    elif extension in PDF_TYPES:
+        reader, source = _from_pdf, "pdf"
+    else:
+        # An image, an archive, an installer, a partial download, or something
+        # we do not know. The name is what we have.
+        return Extracted(text=heading, source="name", needs_ocr=needs_ocr)
+
+    try:
+        body = reader(path)
+    except Exception as error:  # noqa: BLE001 - see the module docstring
+        return Extracted(
+            text=heading,
+            source="name",
+            error=f"{type(error).__name__}: {error}",
+            needs_ocr=needs_ocr,
+        )
+
+    return Extracted(
+        text=f"{heading}\n\n{body}"[: MAX_CHARS + len(heading) + 2],
+        source=source,
+        needs_ocr=needs_ocr,
+    )
