@@ -291,9 +291,11 @@ def flags_for_text(body):
     return flags
 
 
-def inspect(path, *, name=None, extension_type=None):
+def inspect(path, *, name=None, extension_type=None, sniffed_type=None):
     """Read one file's text and run every detector over it."""
-    extracted = text_module.extract(path, name=name, extension_type=extension_type)
+    extracted = text_module.extract(
+        path, name=name, extension_type=extension_type, sniffed_type=sniffed_type
+    )
     flags = flags_for_text(extracted.text)
 
     return Verdict(

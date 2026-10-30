@@ -65,10 +65,9 @@ SCAN_CAP = 5000
 FRESH_SECONDS = 10 * 60
 PARTIAL_FRESH_SECONDS = 24 * 60 * 60
 
-# The extensions browsers and download managers use for a file still arriving.
-PARTIAL_EXTENSIONS = frozenset(
-    {"crdownload", "part", "partial", "download", "opdownload", "!ut"}
-)
+# One copy, in engine/filetype.py, where the other type facts are. Re-exported
+# because the planner and the tests both read it from here.
+PARTIAL_EXTENSIONS = filetype.PARTIAL_EXTENSIONS
 
 SCAN_STARTED = "scan_started"
 SCAN_FINISHED = "scan_finished"

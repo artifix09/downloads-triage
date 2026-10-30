@@ -93,6 +93,14 @@ TYPE_CATEGORIES = {
     "iso": "Archives",
 }
 
+# What a browser or download manager calls a file that is still arriving. The
+# real extension is usually still in the stem: Chrome saves a half-finished
+# download as `statement.pdf.crdownload`.
+PARTIAL_EXTENSIONS = frozenset(
+    {"crdownload", "part", "partial", "download", "opdownload", "!ut"}
+)
+
+
 # Formats that really are a zip underneath, so `PK` is the right signature for
 # them and not a disagreement with the name.
 ZIP_CONTAINERS = frozenset(

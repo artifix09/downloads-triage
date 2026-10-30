@@ -57,7 +57,12 @@ DOCX_NAMESPACE = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}
 TEXT_TYPES = frozenset({"txt", "md", "csv", "log", "ini", "json", "xml", "rtf"})
 DOCX_TYPES = frozenset({"docx"})
 PDF_TYPES = frozenset({"pdf"})
+READABLE_TYPES = TEXT_TYPES | DOCX_TYPES | PDF_TYPES
 IMAGE_CATEGORY = "Images"
+
+# A half-finished download keeps its real extension in the stem:
+# `statement.pdf.crdownload`.
+PARTIAL_SUFFIXES = filetype.PARTIAL_EXTENSIONS
 
 # Tried in order. utf-8 first because it is almost always right; cp1252 next
 # because it is what Windows writes; latin-1 last because it cannot fail, so
@@ -138,7 +143,41 @@ def _from_pdf(path):
     return "\n".join(pages)
 
 
-def extract(path, *, name=None, extension_type=None):
+def reader_type(name, extension_type=None, sniffed_type=None):
+    """Which reader to use for this file, which is not always its extension.
+
+    Three steps, in order:
+
+    1. The extension, when we have a reader for it.
+    2. The extension *underneath* a partial-download suffix. Chrome saves a
+       half-finished download as `statement.pdf.crdownload`, keeping the real
+       extension in the stem, so a stale partial download of a bank statement
+       can be read as the PDF it is. This is what lets the planner see that
+       such a file is important before its junk rule sees that it is
+       incomplete, which is the whole point of running the detectors first.
+    3. What the first bytes said. A file with a misleading name or none at all
+       is better described by its contents, and this is the one place where
+       trusting the bytes over the name costs nothing.
+    """
+    extension = (
+        extension_type if extension_type is not None else filetype.extension_type(name)
+    )
+
+    if extension in READABLE_TYPES:
+        return extension
+
+    if extension in PARTIAL_SUFFIXES:
+        inner = filetype.extension_type(Path(name).stem)
+        if inner in READABLE_TYPES:
+            return inner
+
+    if sniffed_type in READABLE_TYPES:
+        return sniffed_type
+
+    return extension
+
+
+def extract(path, *, name=None, extension_type=None, sniffed_type=None):
     """The text for one file: always its name, plus its body where we can.
 
     Never raises. A body we cannot read comes back as `source="name"` with the
@@ -153,6 +192,7 @@ def extract(path, *, name=None, extension_type=None):
 
     heading = readable_name(name)
     needs_ocr = filetype.category_for_type(extension) == IMAGE_CATEGORY
+    extension = reader_type(name, extension, sniffed_type)
 
     if extension in TEXT_TYPES:
         reader, source = _from_txt, "txt"
