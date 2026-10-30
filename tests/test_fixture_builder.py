@@ -5,7 +5,7 @@ removes afterwards. Nothing touches a real user folder; the builder refuses to,
 and two of these tests prove it.
 
 Short temp roots on purpose: pytest's `tmp_path` nests deeply, and the fixture
-contains a 200-character file name that has to fit inside Windows' 260-character
+contains a 180-character file name that has to fit inside Windows' 260-character
 path limit.
 """
 

@@ -2,6 +2,12 @@
 
     python -m evals.cli logical-hash
     python -m evals.cli build --seed 1729 --out <empty temp folder>
+    python -m evals.cli oracle --data <folder> --root <fixture> --key <answer key>
+                               --run <id> --plan <id>
+    python -m evals.cli apply --data <folder> --root <fixture> --run <id> --plan <id>
+    python -m evals.cli undo  --data <folder> --root <fixture> --run <id>
+    python -m evals.cli recover --data <folder> --root <fixture> --run <id>
+                               --plan <id> --mode finish|undo
     python -m evals.cli score --key <answer key> [--mode rule-only]
 
 `build` refuses any target that is not safe and empty, so pointing it at a real
@@ -15,7 +21,11 @@ import json
 import sys
 from pathlib import Path
 
-from evals import builder
+from engine import journal, store
+from evals import builder, evidence, oracle
+from executor import apply as apply_module
+from executor import recovery
+from executor import undo as undo_module
 from evals.answer_key import (
     answer_key_path_for,
     build_answer_key,
@@ -23,8 +33,12 @@ from evals.answer_key import (
     write_answer_key,
 )
 from evals.baseline import plan_everything_to_other
-from evals.scorecard import render_scorecard, score_plan
+from evals.plan import PlanLine
+from evals.scorecard import ExecutorEvidence, render_scorecard, score_plan
 from evals.spec import DEFAULT_SEED, LOGICAL_MANIFEST_SHA256, logical_manifest_sha256
+
+
+_sidecar = evidence.sidecar
 
 
 def cmd_logical_hash(args):
@@ -55,6 +69,17 @@ def cmd_build(args):
     key = build_answer_key(seed=args.seed, realisation=record["realisation"])
     key_path = write_answer_key(key, answer_key_path_for(target))
 
+    # Taken before anything has run, so `score` can measure writes outside the
+    # root later on. The fixture's own files are excluded; everything around
+    # them, the junction's target folder included, is watched.
+    root = Path(record["root"])
+    before_path = evidence.write_snapshot(
+        evidence.snapshot(
+            root.parent, exclude=evidence.watch_exclusions(root)
+        ),
+        _sidecar(root, "outside_before.json"),
+    )
+
     created = sum(
         1 for row in record["realisation"].values() if row["status"] == "created"
     )
@@ -67,6 +92,7 @@ def cmd_build(args):
     print(f"fixture   : {record['root']}")
     print(f"manifest  : {manifest_path}")
     print(f"answer key: {key_path}")
+    print(f"before    : {before_path}")
     print(f"link target: {record['link_target']}")
     print(f"created   : {created} of 500")
     if skipped:
@@ -74,11 +100,174 @@ def cmd_build(args):
     return 0
 
 
+def _stored_plan_lines(conn, plan_id):
+    return [
+        PlanLine(
+            file_id=row["file_id"],
+            action=row["action"],
+            category=row["category"],
+            reason=row["reason"],
+            rule_id=row["rule_id"],
+            confidence=row["confidence"],
+        )
+        for row in store.plan_lines(conn, plan_id)
+    ]
+
+
+def _executor_evidence(args, root):
+    """The three M2 rows, gathered from the run that really happened."""
+    conn = store.connect(args.data)
+    record = json.loads(
+        _sidecar(root, "manifest.json").read_text(encoding="utf-8")
+    )
+    before = evidence.load_snapshot(_sidecar(root, "outside_before.json"))
+    excluded = evidence.watch_exclusions(root, data_dir=args.data)
+    now = evidence.snapshot(root.parent, exclude=excluded)
+
+    fidelity = evidence.undo_fidelity(root, record)
+    traced = evidence.traced_to_approval(conn, args.run)
+    outside = evidence.writes_outside_root(before, now)
+    exercised = evidence.apply_and_undo(conn, args.run)
+
+    lines = _stored_plan_lines(conn, args.plan)
+    conn.close()
+
+    for name in fidelity["missing"]:
+        print(f"  not restored: {name}", file=sys.stderr)
+    for name in fidelity["wrong_hash"]:
+        print(f"  wrong hash  : {name}", file=sys.stderr)
+    for problem in outside:
+        print(f"  outside root: {problem}", file=sys.stderr)
+
+    print(f"watching  : {root.parent}")
+    for path in excluded:
+        print(f"  excluding : {path}")
+
+    # Printed whichever way it comes out. An undo fidelity of 100% means one
+    # thing after a real apply and undo and nothing at all without them.
+    print(
+        f"applied   : {exercised['applied']} file(s) in this run;"
+        f" undo {'completed' if exercised['undo_finished'] else 'not run'}"
+    )
+
+    return lines, ExecutorEvidence(
+        undo_fidelity=fidelity["ratio"],
+        writes_outside_root=len(outside),
+        traced_to_approval=traced["ratio"],
+        applied=exercised["applied"],
+        undo_finished=exercised["undo_finished"],
+    )
+
+
 def cmd_score(args):
     key = load_answer_key(args.key)
-    lines = plan_everything_to_other(key)
-    result = score_plan(lines, key)
+
+    if args.data:
+        if not (args.root and args.run and args.plan):
+            print(
+                "--data needs --root, --run and --plan as well, or the three"
+                " executor rows cannot be measured",
+                file=sys.stderr,
+            )
+            return 2
+        lines, executor = _executor_evidence(args, Path(args.root))
+    else:
+        lines, executor = plan_everything_to_other(key), None
+
+    result = score_plan(lines, key, executor=executor)
     print(render_scorecard(result, mode=args.mode, seed=key["seed"]))
+
+    failed = [
+        measure
+        for measure in result["measures"]
+        if measure.measured and not measure.passed
+    ]
+    return 1 if failed else 0
+
+
+def cmd_oracle(args):
+    key = load_answer_key(args.key)
+    conn = store.connect(args.data)
+
+    if store.get_run(conn, args.run) is None:
+        store.create_run(conn, args.run, args.root)
+
+    rows = oracle.plan_rows(key, args.root)
+    stats = oracle.write_plan(conn, args.run, args.plan, rows)
+    digest = store.approve_plan(
+        conn, f"{args.plan}-approval", args.plan, approved_by="the eval runner"
+    )
+
+    print(f"run      : {args.run}")
+    print(f"plan     : {stats['plan_id']} ({stats['lines']} lines)")
+    print(f"moves    : {stats['moves']}")
+    print(f"quarantine: {stats['quarantines']}")
+    print(f"approval : {args.plan}-approval")
+    print(f"digest   : {digest}")
+    conn.close()
+    return 0
+
+
+def _summarise_apply(summary):
+    print(f"done     : {len(summary['done'])}")
+    print(f"skipped  : {len(summary['skipped'])}")
+    print(f"refused  : {len(summary['refused'])}")
+    print(f"failed   : {len(summary['failed'])}")
+    print(f"kept     : {len(summary['kept'])}")
+    if summary["halted"]:
+        print(f"HALTED   : {summary['halt_reason']}")
+
+
+def _summarise_undo(summary):
+    print(f"restored   : {len(summary['restored'])}")
+    print(f"left alone : {len(summary['left_alone'])}")
+    for item in summary["left_alone"]:
+        print(f"  - {item['file_id']}: {item['reason']}")
+    print(f"folders left in place (undo has no delete): {len(summary['folders_left'])}")
+    for folder in summary["folders_left"]:
+        print(f"  - {folder}")
+
+
+def cmd_apply(args):
+    conn = store.connect(args.data)
+    try:
+        summary = apply_module.apply_plan(conn, args.run, args.plan, args.root)
+    except (apply_module.NotApproved, apply_module.PlanChangedSinceApproval) as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return 2
+    _summarise_apply(summary)
+    print(f"journal  : {'intact' if not journal.verify_chain(conn, args.run) else 'TAMPERED'}")
+    conn.close()
+    return 1 if summary["halted"] else 0
+
+
+def cmd_undo(args):
+    conn = store.connect(args.data)
+    if args.file_id:
+        summary = undo_module.undo_file_ids(
+            conn, args.run, args.root, args.file_id, redo=args.redo
+        )
+    else:
+        summary = undo_module.undo_run(conn, args.run, args.root, redo=args.redo)
+    _summarise_undo(summary)
+    print(f"journal  : {'intact' if not journal.verify_chain(conn, args.run) else 'TAMPERED'}")
+    conn.close()
+    return 0
+
+
+def cmd_recover(args):
+    conn = store.connect(args.data)
+    pending = recovery.pending_intents(conn, args.run)
+    print(f"pending operations from a previous run: {len(pending)}")
+    for intent in pending:
+        print(f"  - {intent['input']} ({intent['event']})")
+
+    if args.mode == "finish":
+        _summarise_apply(recovery.finish(conn, args.run, args.plan, args.root))
+    else:
+        _summarise_undo(recovery.undo(conn, args.run, args.root))
+    print(f"journal  : {'intact' if not journal.verify_chain(conn, args.run) else 'TAMPERED'}")
+    conn.close()
     return 0
 
 
@@ -95,9 +284,53 @@ def main(argv=None):
     build_parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     build_parser.set_defaults(func=cmd_build)
 
-    score_parser = sub.add_parser("score", help="score the baseline plan")
+    apply_parser = sub.add_parser("apply", help="apply an approved plan")
+    apply_parser.add_argument("--data", required=True, help="the store's folder")
+    apply_parser.add_argument("--root", required=True, help="the fixture root")
+    apply_parser.add_argument("--run", required=True)
+    apply_parser.add_argument("--plan", required=True)
+    apply_parser.set_defaults(func=cmd_apply)
+
+    undo_parser = sub.add_parser("undo", help="undo a run, or named plan lines")
+    undo_parser.add_argument("--data", required=True)
+    undo_parser.add_argument("--root", required=True)
+    undo_parser.add_argument("--run", required=True)
+    undo_parser.add_argument("--file-id", action="append", default=[])
+    undo_parser.add_argument(
+        "--redo", action="store_true", help="undo a previous undo"
+    )
+    undo_parser.set_defaults(func=cmd_undo)
+
+    recover_parser = sub.add_parser(
+        "recover", help="finish or undo a run that was interrupted"
+    )
+    recover_parser.add_argument("--data", required=True)
+    recover_parser.add_argument("--root", required=True)
+    recover_parser.add_argument("--run", required=True)
+    recover_parser.add_argument("--plan", required=True)
+    recover_parser.add_argument("--mode", choices=("finish", "undo"), default="finish")
+    recover_parser.set_defaults(func=cmd_recover)
+
+    oracle_parser = sub.add_parser(
+        "oracle", help="store and approve the oracle plan for a built fixture"
+    )
+    oracle_parser.add_argument("--data", required=True)
+    oracle_parser.add_argument("--root", required=True)
+    oracle_parser.add_argument("--key", required=True)
+    oracle_parser.add_argument("--run", default="run-1")
+    oracle_parser.add_argument("--plan", default="plan-1")
+    oracle_parser.set_defaults(func=cmd_oracle)
+
+    score_parser = sub.add_parser(
+        "score",
+        help="score a plan; with --data the three executor rows are measured too",
+    )
     score_parser.add_argument("--key", required=True)
     score_parser.add_argument("--mode", default="baseline")
+    score_parser.add_argument("--data", help="the store's folder, for a real run")
+    score_parser.add_argument("--root", help="the fixture root")
+    score_parser.add_argument("--run")
+    score_parser.add_argument("--plan")
     score_parser.set_defaults(func=cmd_score)
 
     args = parser.parse_args(argv)
