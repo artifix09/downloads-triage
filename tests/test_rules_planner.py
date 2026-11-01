@@ -482,9 +482,12 @@ def test_no_line_renames_anything(conn, root):
         assert row.get("new_name") is None
 
 
-def test_a_stored_plan_passes_the_eval_schema_check(conn, root):
-    """The plan has to be one the harness would accept (G4's shape at M4)."""
-    from evals.plan import PlanLine, validate_plan
+def test_a_stored_plan_passes_the_schema_guard(conn, root):
+    """The plan has to be one the harness accepts: the engine's G4 itself,
+    which from M4 is the only copy of that check (D14)."""
+    from engine.guards import g4
+
+    from evals.plan import PlanLine
 
     write(root, "notes.pdf", payload=b"%PDF-1.7\nbody")
     write(root, "empty.txt", payload=b"")
@@ -499,7 +502,7 @@ def test_a_stored_plan_passes_the_eval_schema_check(conn, root):
         for row in rows
     ]
 
-    assert validate_plan(lines) == {}
+    assert g4.check(lines) == ()
 
 
 def test_the_plan_is_stored_and_can_be_approved(conn, root):
