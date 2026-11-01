@@ -30,6 +30,26 @@ from pathlib import Path
 
 DB_NAME = "triage.sqlite"
 
+# A plan's life. It is proposed when `propose_plan` stores it, and refused if a
+# guard that reads the stored plan turns it down. G5 is such a guard: the rows
+# are written before it runs, so that a plan which would have quarantined a
+# flagged file is on the record as refused rather than quietly absent, and
+# `approve_plan` will not approve one (the M4 brief's change to the plan).
+PLAN_PROPOSED = "proposed"
+PLAN_REFUSED = "refused"
+
+PLAN_STATUSES = (PLAN_PROPOSED, PLAN_REFUSED)
+
+# Columns added after a milestone shipped. `CREATE TABLE IF NOT EXISTS` leaves
+# an existing table alone, so a store written by M3 would not grow the column
+# on its own; this is applied on every connect and does nothing once it has
+# run. A NOT NULL column needs a default, which these have.
+MIGRATIONS = (("plans", "status", f"TEXT NOT NULL DEFAULT '{PLAN_PROPOSED}'"),)
+
+
+class PlanRefused(Exception):
+    """A guard refused this plan. It can never be approved or applied."""
+
 # Every column of a plan line is covered by the approval digest. See the
 # module docstring for why the harness-resolved ones matter most.
 APPROVED_COLUMNS = (
@@ -103,7 +123,8 @@ CREATE TABLE IF NOT EXISTS plans (
     plan_id        TEXT PRIMARY KEY,
     run_id         TEXT NOT NULL REFERENCES runs(run_id),
     created_at     TEXT NOT NULL,
-    rename_enabled INTEGER NOT NULL DEFAULT 0
+    rename_enabled INTEGER NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL DEFAULT 'proposed'
 );
 
 CREATE TABLE IF NOT EXISTS plan_lines (
@@ -272,8 +293,18 @@ def connect(data_dir):
     conn.execute("PRAGMA synchronous = FULL")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.commit()
     return conn
+
+
+def _migrate(conn):
+    """Add any column a later milestone introduced. See MIGRATIONS."""
+    for table, column, declaration in MIGRATIONS:
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+    conn.commit()
 
 
 def _one(conn, sql, parameters):
@@ -322,6 +353,28 @@ def create_plan(conn, plan_id, run_id, rename_enabled=False, created_at=None):
 
 def get_plan(conn, plan_id):
     return _one(conn, "SELECT * FROM plans WHERE plan_id = ?", (plan_id,))
+
+
+def plan_ids_for_run(conn, run_id):
+    """Every plan proposed in this run, oldest first."""
+    return [
+        row["plan_id"]
+        for row in conn.execute(
+            "SELECT plan_id FROM plans WHERE run_id = ? ORDER BY created_at, plan_id",
+            (run_id,),
+        )
+    ]
+
+
+def set_plan_status(conn, plan_id, status):
+    if status not in PLAN_STATUSES:
+        raise ValueError(
+            f"unknown plan status {status!r}; the store knows"
+            f" {', '.join(PLAN_STATUSES)}"
+        )
+
+    conn.execute("UPDATE plans SET status = ? WHERE plan_id = ?", (status, plan_id))
+    conn.commit()
 
 
 def add_plan_line(
@@ -384,6 +437,19 @@ def plan_lines_digest(conn, plan_id):
 
 
 def approve_plan(conn, approval_id, plan_id, approved_by, approved_at=None):
+    """Bind an approval to this plan's digest, unless a guard refused it.
+
+    The status check is the lock behind the refusal: a plan G5 turned down is
+    stored, so without this it would be approvable like any other, and the
+    executor only ever asks whether an approval exists.
+    """
+    plan = get_plan(conn, plan_id)
+    if plan is not None and plan["status"] == PLAN_REFUSED:
+        raise PlanRefused(
+            f"plan {plan_id!r} was refused by a guard and can never be approved;"
+            " the journal says which guard and why"
+        )
+
     digest = plan_lines_digest(conn, plan_id)
     conn.execute(
         "INSERT INTO approvals"

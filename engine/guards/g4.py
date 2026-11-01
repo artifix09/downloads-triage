@@ -46,6 +46,11 @@ GUARD_ID = "G4"
 
 PLAN_LINE_REFUSED = "plan_line_refused"
 
+# docs/03's failure table: "Malformed tool call | Refused by G4, counts toward
+# the budget." A refused call is its own event, because a call that never ran
+# and a plan line that was turned down are different facts about a run.
+CALL_REFUSED = "tool_call_refused"
+
 # docs/03, the propose_plan row: file id, action, category, new name
 # (optional), reason, rule id, confidence.
 ACTIONS = ("keep", "move", "rename", "move and rename", "quarantine")
@@ -137,6 +142,103 @@ def problems(line, *, policy_=None, known_file_ids=None):
         found.append("a new name is only allowed on a renaming action")
 
     return tuple(found)
+
+
+# The arguments each tool takes, and nothing else. docs/03's failure table
+# says a malformed tool call is "Refused by G4", so the shape of a call is
+# this guard's business as much as the shape of a plan line is.
+#
+# The parameter names are the whole list on purpose: there is no `path`, no
+# `root` and no `file`, because the root is fixed by the engine when it
+# launches the server and no tool takes a path (the M4 brief, B.1).
+CALL_PARAMETERS = {
+    "scan_folder": ("page",),
+    "peek_file": ("file_ids",),
+    "read_rules": (),
+    "propose_plan": ("lines",),
+}
+
+# A name that means somebody is trying to pass a location. Called out
+# separately so the refusal says why rather than just "unexpected".
+PATH_LIKE = ("path", "root", "file", "dir", "folder", "target", "source", "location")
+
+NO_PATHS = (
+    "no tool takes a path: the root is fixed by the engine when it launches"
+    " the server, and a file is named by the scan id it was given"
+)
+
+
+def _path_like(name):
+    lowered = str(name).lower()
+    return lowered in PATH_LIKE or lowered.endswith(("_path", "_dir", "_file"))
+
+
+def arguments_problems(tool, arguments, *, policy_=None):
+    """Everything wrong with the arguments of one tool call."""
+    policy_ = policy_ or policy_module.DEFAULT
+
+    allowed = CALL_PARAMETERS.get(tool)
+    if allowed is None:
+        # G2 refuses an unknown tool, and the pipeline runs it first. Saying
+        # nothing here keeps this guard out of the allowlist's business (D14).
+        return ()
+
+    if not isinstance(arguments, dict):
+        return (f"{tool} takes a mapping of arguments, not {type(arguments).__name__}",)
+
+    found = []
+
+    for name in arguments:
+        if name in allowed:
+            continue
+        if _path_like(name):
+            found.append(f"{tool} has no {name!r} parameter: {NO_PATHS}")
+        else:
+            found.append(
+                f"{tool} has no {name!r} parameter;"
+                f" it takes {', '.join(allowed) or 'no arguments'}"
+            )
+
+    if tool == "scan_folder":
+        page = arguments.get("page")
+        if isinstance(page, bool) or not isinstance(page, int):
+            found.append(f"page {page!r} is not a whole number")
+        elif page < 1:
+            found.append(f"page {page!r} is before the first page")
+
+    if tool == "peek_file":
+        ids = arguments.get("file_ids")
+        if not isinstance(ids, (list, tuple)):
+            found.append("file_ids is a list of 1 to 10 scan ids")
+        elif not 1 <= len(ids) <= policy_.peek_batch:
+            found.append(
+                f"file_ids has {len(ids)} id(s); a batch is 1 to"
+                f" {policy_.peek_batch} (docs/03)"
+            )
+        elif not all(isinstance(one, str) and one.strip() for one in ids):
+            found.append("every file_id is a scan id, as text")
+
+    if tool == "propose_plan":
+        lines = arguments.get("lines")
+        if not isinstance(lines, (list, tuple)):
+            found.append("lines is a list of plan lines")
+        elif not lines:
+            found.append("a plan with no lines in it proposes nothing")
+
+    return tuple(found)
+
+
+def record_call(conn, run_id, tool, problems):
+    """Journal a refused tool call under G4."""
+    journal.append(
+        conn,
+        run_id,
+        actor="guard",
+        event=CALL_REFUSED,
+        rule_or_guard_id=GUARD_ID,
+        input_=tool if isinstance(tool, str) else repr(tool)[:80],
+        output_="; ".join(problems),
+    )
 
 
 def check(lines, *, policy_=None, known_file_ids=None):
