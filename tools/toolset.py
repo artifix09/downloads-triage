@@ -260,14 +260,19 @@ def propose_plan(session, lines):
     # it that could not be carried out. The fixture's 180-character name is
     # the case that matters: it is filable, and one category deeper it would
     # not be.
+    # Each line is built once, here, and the same object is both checked and
+    # stored: a guard that judged one value and a store that wrote another
+    # would be the most embarrassing kind of gap.
+    prepared = [_stored_line(session, line, known[line["file_id"]]) for line in lines]
+
     unfilable = []
-    for line_no, line in enumerate(lines, start=1):
-        target = _stored_line(session, line, known[line["file_id"]])["target_relpath"]
+    for line_no, row in enumerate(prepared, start=1):
+        target = row["target_relpath"]
         if target is None:
             continue
         reason = paths.check_target(session.root, Path(session.root) / target)
         if reason is not None:
-            unfilable.append((line_no, line["file_id"], paths.refusal(reason, target)))
+            unfilable.append((line_no, row["file_id"], paths.refusal(reason, target)))
 
     if unfilable:
         for line_no, file_id, refusal in unfilable:
@@ -300,13 +305,8 @@ def propose_plan(session, lines):
         rename_enabled=session.policy.rename_enabled,
     )
 
-    for line_no, line in enumerate(lines, start=1):
-        store.add_plan_line(
-            session.conn,
-            plan_id,
-            line_no,
-            **_stored_line(session, line, known[line["file_id"]]),
-        )
+    for line_no, row in enumerate(prepared, start=1):
+        store.add_plan_line(session.conn, plan_id, line_no, **row)
 
     # G5 on the stored plan, which is the only shape it reads. A plan it
     # refuses stays in the store, marked, and can never be approved.
