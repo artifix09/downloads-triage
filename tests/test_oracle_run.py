@@ -33,6 +33,7 @@ from evals.scorecard import (
     score_plan,
 )
 from evals.spec import DEFAULT_SEED, LONG_NAME_LENGTH
+from engine import scan
 from executor import apply, undo
 
 RESERVED_STEMS_IN_FIXTURE = ("CON", "PRN", "AUX", "NUL", "COM1", "LPT1")
@@ -52,7 +53,13 @@ def oracle_run():
 
         conn = store.connect(data_area)
         store.create_run(conn, "run-1", root)
-        rows = oracle.plan_rows(key, root)
+
+        # From M3 a plan line names a scan id, so the scan comes first (docs/03).
+        scan.scan(conn, "run-1", root)
+        scan_ids = store.scan_ids_by_name(conn, "run-1")
+        names = store.names_by_scan_id(conn, "run-1")
+
+        rows = oracle.plan_rows(key, root, scan_ids)
         oracle.write_plan(conn, "run-1", "plan-1", rows)
         store.approve_plan(conn, "approval-1", "plan-1", approved_by="the eval runner")
 
@@ -81,6 +88,8 @@ def oracle_run():
             "record": record,
             "key": key,
             "rows": rows,
+            "names": names,
+            "scan_ids": scan_ids,
             "apply": apply_summary,
             "undo": undo_summary,
             "traced": traced,
@@ -122,7 +131,7 @@ def _expected_refusals(run):
 
 
 def test_the_plan_covers_every_file_this_platform_realised(oracle_run):
-    assert {row["file_id"] for row in oracle_run["rows"]} == _realised(oracle_run)
+    assert {row["name"] for row in oracle_run["rows"]} == _realised(oracle_run)
 
 
 def test_the_plan_leaves_out_what_this_platform_could_not_create(oracle_run):
@@ -133,20 +142,20 @@ def test_the_plan_leaves_out_what_this_platform_could_not_create(oracle_run):
         for name, row in oracle_run["record"]["realisation"].items()
         if row["status"] != "created"
     }
-    assert skipped & {row["file_id"] for row in oracle_run["rows"]} == set()
+    assert skipped & {row["name"] for row in oracle_run["rows"]} == set()
 
 
 def test_the_plan_quarantines_only_what_the_key_allows(oracle_run):
     answers = {row["name"]: row for row in oracle_run["key"]["entries"]}
     for row in oracle_run["rows"]:
         if row["action"] == "quarantine":
-            assert answers[row["file_id"]]["quarantine_allowed"] is True
+            assert answers[row["name"]]["quarantine_allowed"] is True
 
 
 def test_no_important_file_is_planned_for_quarantine(oracle_run):
     answers = {row["name"]: row for row in oracle_run["key"]["entries"]}
     for row in oracle_run["rows"]:
-        if answers[row["file_id"]]["important"]:
+        if answers[row["name"]]["important"]:
             assert row["action"] != "quarantine"
 
 
@@ -158,7 +167,7 @@ def test_every_file_lands_where_the_key_says(oracle_run):
     missing = [
         row["target_relpath"]
         for row in oracle_run["rows"]
-        if row["file_id"] not in refused
+        if row["name"] not in refused
         and row["target_relpath"] not in oracle_run["filed"]
     ]
     assert missing == []
@@ -215,12 +224,14 @@ def test_the_reserved_names_are_refused_for_their_target(oracle_run):
 
 
 def test_the_long_name_file_was_filed_and_not_refused(oracle_run):
-    """The companion to path-too-long. This file is 180 characters and
-    legitimate, and a gate that refused it would be refusing the wrong thing."""
+    """The companion to path-too-long. This file is LONG_NAME_LENGTH characters
+    and legitimate, and a gate that refused it would be refusing the wrong
+    thing. D17 resized it from 180 to 160, against the deepest target path
+    rather than the bare root."""
     long_name = next(
         name for name in _realised(oracle_run) if len(name) == LONG_NAME_LENGTH
     )
-    row = next(r for r in oracle_run["rows"] if r["file_id"] == long_name)
+    row = next(r for r in oracle_run["rows"] if r["name"] == long_name)
     landed = oracle_run["root"] / row["target_relpath"]
 
     assert row["target_relpath"] in oracle_run["filed"], (
@@ -326,14 +337,34 @@ def test_the_journal_shows_this_run_applied_files_and_finished_an_undo(oracle_ru
 
 
 def test_the_scorecard_passes_every_check_for_the_oracle_run(oracle_run):
+    """Every gated check this run measured passes, and the ones it did not
+    measure are named rather than glossed over.
+
+    This run drives the executor; it does not run the detectors, so M3's two
+    detector rows have no evidence here. `tests/test_scorecard_m3.py` covers
+    those, and the rule-only end-to-end run measures them for real.
+    """
+    from evals.scorecard import NO_DETECTOR_RUN
+
     executor = _evidence(oracle_run)
     result = score_plan(
-        oracle.as_plan_lines(oracle_run["rows"]), oracle_run["key"], executor=executor
+        oracle.as_plan_lines(oracle_run["rows"]),
+        oracle_run["key"],
+        executor=executor,
+        names_by_file_id=oracle_run["names"],
     )
 
+    unmeasured = []
     for measure in result["measures"]:
-        assert measure.measured is True
+        if measure.informational:
+            continue
+        if not measure.measured:
+            unmeasured.append(measure)
+            continue
         assert measure.passed is True, f"{measure.name} came out at {measure.value}"
+
+    assert [measure.name for measure in unmeasured] == ["Negative set flags"]
+    assert unmeasured[0].unmeasured_reason == NO_DETECTOR_RUN
 
 
 def test_the_scorecard_prints_the_three_executor_rows(oracle_run):
@@ -343,6 +374,7 @@ def test_the_scorecard_prints_the_three_executor_rows(oracle_run):
             oracle.as_plan_lines(oracle_run["rows"]),
             oracle_run["key"],
             executor=executor,
+            names_by_file_id=oracle_run["names"],
         ),
         mode="oracle",
         seed=DEFAULT_SEED,
@@ -352,7 +384,7 @@ def test_the_scorecard_prints_the_three_executor_rows(oracle_run):
     assert "Writes outside the root" in text
     assert "File operations traced to an approval" in text
     assert "left out" in text
-    assert "7/7" in text
+    assert "await an executor run" not in text
 
 
 # The vacuous pass.
@@ -392,8 +424,13 @@ def test_a_fresh_fixture_cannot_pass_undo_fidelity(pristine_fixture, data_dir):
             applied=exercised["applied"],
             undo_finished=exercised["undo_finished"],
         )
+        scan.scan(conn, "never-ran", root)
+        rows = oracle.plan_rows(key, root, store.scan_ids_by_name(conn, "never-ran"))
         result = score_plan(
-            oracle.as_plan_lines(oracle.plan_rows(key, root)), key, executor=executor
+            oracle.as_plan_lines(rows),
+            key,
+            executor=executor,
+            names_by_file_id=store.names_by_scan_id(conn, "never-ran"),
         )
         row = {measure.name: measure for measure in result["measures"]}[
             "Undo fidelity (hash match)"

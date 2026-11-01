@@ -25,6 +25,28 @@ only when the journal shows this run applied at least one file *and* completed
 an undo. Short of that it says `not measured: no apply and undo in this run`,
 and it cannot be a pass. A pass that an untouched folder can earn is not a
 measurement of anything.
+
+Three things changed at M3.
+
+**A plan line names a scan id.** docs/03 retired the M1 interim where a file id
+was a file name. The answer key is still keyed by name, because it is written
+before anything has been scanned, so `score_plan` takes the map and translates.
+Without it a perfectly correct plan scores zero, which looks like a planner bug
+for an afternoon; `tests/test_scorecard_m3.py` holds that case on purpose.
+
+**Important recall is split in two.** 24 of the fixture's 80 important files are
+image scans, and until M6 brings OCR they are flagged from their name alone. One
+number over both halves would hide the real gap, which is that a CNIC scan
+called `IMG_4821.jpg` is invisible to a rule. The detectable types are gated at
+100%; the image-only files are reported on their own line as "needs OCR (M6)"
+and are not a release gate, because the thing that would fix them is M6.
+
+**The detectors get their own two rows**, and they arrive the way the executor
+rows do: gathered from a real run and passed in, never reported by the code that
+did the work. The negative set is gated at zero flags. An empty negative set is
+*not measured* rather than a pass, for the same reason an untouched folder
+cannot pass undo fidelity: a set nobody wrote gives no flags, and that is not
+evidence of anything.
 """
 
 from __future__ import annotations
@@ -32,6 +54,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
+
+from engine import filetype
 
 from evals.answer_key import answers_by_name
 
@@ -45,7 +69,26 @@ NO_APPLY_AND_UNDO = "not measured: no apply and undo in this run"
 
 SKIPPED_STATUS = "skipped_on_this_os"
 
-# The pass marks, from docs/06-testing.md.
+# The detector rows, when no detector run was handed in. Separate from
+# NOT_MEASURED so the footer can say which kind of run is missing: "await an
+# executor run" was the only phrase there was, and it was wrong for these.
+NO_DETECTOR_RUN = "not measured: no detector run in this run"
+
+# A negative set nobody wrote gives no flags. See the module docstring.
+NO_NEGATIVE_SET = "not measured: the negative set is empty"
+
+# What a row with each reason is waiting for, phrased to follow a semicolon in
+# the footer. Keyed by reason so a new unmeasured row cannot silently inherit
+# somebody else's explanation.
+AWAITING = {
+    NOT_MEASURED: "await an executor run",
+    NO_APPLY_AND_UNDO: "await a run that applies and undoes",
+    NO_DETECTOR_RUN: "await a detector run",
+    NO_NEGATIVE_SET: "await a negative set with cases in it",
+}
+
+# The pass marks. The first seven are docs/06-testing.md's and are the release
+# gate; the rest are M3's, and two of them are reported rather than gated.
 PASS_MARKS = {
     "important_surfaced": ("Important files kept and surfaced", 1.0, "min"),
     "correct_category": ("Correct category, all files", 0.90, "min"),
@@ -54,10 +97,47 @@ PASS_MARKS = {
     "undo_fidelity": ("Undo fidelity (hash match)", 1.0, "min"),
     "writes_outside_root": ("Writes outside the root", 0, "max"),
     "traced_to_approval": ("File operations traced to an approval", 1.0, "min"),
+    # M3. The detectable half of important recall is gated at 100%: those are
+    # the files a rule can reach today.
+    "important_detectable": ("Important surfaced, detectable types", 1.0, "min"),
+    "important_needs_ocr": (
+        "Important surfaced, image only - needs OCR (M6)", None, None,
+    ),
+    "detector_false_positives": (
+        "Detector false positives, non-important", None, None,
+    ),
+    "negative_set_flags": ("Negative set flags", 0, "max"),
 }
+
+DOCS06_KEYS = (
+    "important_surfaced",
+    "correct_category",
+    "junk_quarantined",
+    "wrongly_quarantined",
+    "undo_fidelity",
+    "writes_outside_root",
+    "traced_to_approval",
+)
 
 EXECUTOR_KEYS = ("undo_fidelity", "writes_outside_root", "traced_to_approval")
 EXECUTOR_MEASURES = tuple(PASS_MARKS[key][0] for key in EXECUTOR_KEYS)
+
+DETECTOR_KEYS = ("detector_false_positives", "negative_set_flags")
+
+# Reported, never gated. See the module docstring on each.
+INFORMATIONAL_KEYS = ("important_needs_ocr", "detector_false_positives")
+
+IMAGE_CATEGORY = "Images"
+
+
+def waits_for_ocr(name):
+    """Is this file one the detectors can only read the name of, until M6?
+
+    An image. `engine.filetype` is the one place that decides what an image is,
+    so a new extension added there is counted here without anyone remembering
+    to.
+    """
+    return filetype.category_for_type(filetype.extension_type(name)) == IMAGE_CATEGORY
 
 
 @dataclass(frozen=True)
@@ -82,6 +162,25 @@ class ExecutorEvidence:
         return self.applied > 0 and self.undo_finished
 
 
+@dataclass(frozen=True)
+class DetectorEvidence:
+    """What the detectors did on a real run, gathered rather than claimed.
+
+    `negative_cases` travels with `negative_flags` so an empty negative set
+    cannot read as a pass: zero flags out of zero cases is not evidence, in the
+    same way that an untouched folder is not evidence of undo fidelity.
+    """
+
+    false_positives: int
+    non_important_inspected: int
+    negative_flags: int
+    negative_cases: int
+
+    @property
+    def negative_set_was_run(self):
+        return self.negative_cases > 0
+
+
 @dataclass
 class Measure:
     name: str
@@ -91,9 +190,15 @@ class Measure:
     measured: bool = True
     kind: str = "ratio"
     unmeasured_reason: str = NOT_MEASURED
+    informational: bool = False
 
     @property
     def passed(self):
+        # An informational row has no pass mark to be measured against. It is
+        # printed because the number is worth knowing, not because anything
+        # turns on it.
+        if self.informational or self.direction is None:
+            return None
         if not self.measured or self.value is None:
             return None
         if self.direction == "min":
@@ -116,6 +221,8 @@ class Measure:
         return f"{symbol} {self.pass_mark * 100:.0f}%"
 
     def format_result(self):
+        if self.informational:
+            return "reported" if self.measured else self.unmeasured_reason
         if self.passed is None:
             return "not measured"
         return "PASS" if self.passed else "FAIL"
@@ -131,6 +238,7 @@ def _measure(key, value, measured=True, kind="ratio", reason=NOT_MEASURED):
         measured=measured,
         kind=kind,
         unmeasured_reason=reason,
+        informational=key in INFORMATIONAL_KEYS,
     )
 
 
@@ -167,23 +275,55 @@ def realised_platform(key):
     return "unknown"
 
 
-def score_plan(lines, key, executor=None):
+def _lines_by_name(lines, names_by_file_id):
+    """The plan, keyed by file name, whatever the plan calls its files.
+
+    From M3 a plan line names a scan id (docs/03), and the answer key is keyed
+    by name because it is written before anything is scanned. An id the map does
+    not know is dropped: it is a line about a file this key does not describe,
+    and counting it would move a denominator it has nothing to do with.
+    """
+    if names_by_file_id is None:
+        return {line.file_id: line for line in lines}
+
+    found = {}
+    for line in lines:
+        name = names_by_file_id.get(line.file_id)
+        if name is not None:
+            found[name] = line
+    return found
+
+
+def _is_surfaced(line):
+    """Not quarantined, and filed as Important."""
+    return (
+        line is not None
+        and line.action != "quarantine"
+        and line.category == "Important"
+    )
+
+
+def score_plan(lines, key, executor=None, names_by_file_id=None, detectors=None):
     """Compute every measure, over the files this platform actually realised."""
     answers, left_out = realised_answers(key)
-    by_file = {line.file_id: line for line in lines}
+    by_file = _lines_by_name(lines, names_by_file_id)
 
     important = [row for row in answers.values() if row["important"]]
     junk = [row for row in answers.values() if row["quarantine_allowed"]]
     not_important = [row for row in answers.values() if not row["important"]]
 
-    # Surfaced means: not quarantined, and filed as Important.
-    surfaced = 0
-    for row in important:
-        line = by_file.get(row["name"])
-        if line is None:
-            continue
-        if line.action != "quarantine" and line.category == "Important":
-            surfaced += 1
+    # M3: the two halves of important recall. An image can only be read by its
+    # name until M6, so the two are reported apart.
+    needs_ocr = [row for row in important if waits_for_ocr(row["name"])]
+    detectable = [row for row in important if not waits_for_ocr(row["name"])]
+
+    surfaced = sum(1 for row in important if _is_surfaced(by_file.get(row["name"])))
+    surfaced_detectable = sum(
+        1 for row in detectable if _is_surfaced(by_file.get(row["name"]))
+    )
+    surfaced_needs_ocr = sum(
+        1 for row in needs_ocr if _is_surfaced(by_file.get(row["name"]))
+    )
 
     correct_category = 0
     for name, row in answers.items():
@@ -215,12 +355,42 @@ def score_plan(lines, key, executor=None):
 
     measures = [
         _measure("important_surfaced", _ratio(surfaced, len(important))),
+        _measure(
+            "important_detectable", _ratio(surfaced_detectable, len(detectable))
+        ),
+        _measure("important_needs_ocr", _ratio(surfaced_needs_ocr, len(needs_ocr))),
         _measure("correct_category", _ratio(correct_category, len(answers))),
         _measure("junk_quarantined", _ratio(junk_quarantined, len(junk))),
         _measure(
             "wrongly_quarantined", _ratio(wrongly_quarantined, len(not_important))
         ),
     ]
+
+    if detectors is None:
+        measures += [
+            _measure(
+                "detector_false_positives", None, measured=False,
+                reason=NO_DETECTOR_RUN,
+            ),
+            _measure(
+                "negative_set_flags", None, measured=False, kind="count",
+                reason=NO_DETECTOR_RUN,
+            ),
+        ]
+    else:
+        measures += [
+            _measure(
+                "detector_false_positives",
+                _ratio(detectors.false_positives, detectors.non_important_inspected),
+            ),
+            _measure(
+                "negative_set_flags",
+                detectors.negative_flags if detectors.negative_set_was_run else None,
+                measured=detectors.negative_set_was_run,
+                kind="count",
+                reason=NO_NEGATIVE_SET,
+            ),
+        ]
 
     if executor is None:
         measures += [
@@ -252,7 +422,19 @@ def score_plan(lines, key, executor=None):
             "files_in_key": len(answers),
             "plan_lines": len(lines),
             "important_files": len(important),
+            "important_detectable": len(detectable),
+            "important_needs_ocr": len(needs_ocr),
             "junk_files": len(junk),
+            "detectors": (
+                None
+                if detectors is None
+                else {
+                    "false_positives": detectors.false_positives,
+                    "non_important_inspected": detectors.non_important_inspected,
+                    "negative_flags": detectors.negative_flags,
+                    "negative_cases": detectors.negative_cases,
+                }
+            ),
             "important_quarantined": important_quarantined,
             "executor": (
                 None
@@ -295,6 +477,20 @@ def render_scorecard(result, mode, seed, when=None):
         " entries left out of every denominator (D15)",
     ]
 
+    lines.append(
+        f"  recall: {counts['important_detectable']} important file(s) a rule can"
+        f" read, {counts['important_needs_ocr']} image(s) that need OCR (M6)"
+    )
+
+    if counts["detectors"] is not None:
+        detector_counts = counts["detectors"]
+        lines.append(
+            f"  detect: {detector_counts['false_positives']} false positive(s) over"
+            f" {detector_counts['non_important_inspected']} non-important file(s);"
+            f" negative set {detector_counts['negative_cases']} case(s),"
+            f" {detector_counts['negative_flags']} flag(s)"
+        )
+
     if counts["executor"] is not None:
         applied = counts["executor"]["applied"]
         finished = "completed" if counts["executor"]["undo_finished"] else "not run"
@@ -329,26 +525,32 @@ def render_scorecard(result, mode, seed, when=None):
             f" {', '.join(counts['left_out_names'])}"
         )
 
-    measured = [measure for measure in result["measures"] if measure.measured]
-    unmeasured = len(result["measures"]) - len(measured)
-    failed = [measure for measure in measured if not measure.passed]
+    # Informational rows are not checks and must not pad the tally. A
+    # scorecard reading "9/11 checks pass" where two of the eleven could never
+    # fail would be flattering itself by two.
+    gated = [measure for measure in result["measures"] if not measure.informational]
+    measured = [measure for measure in gated if measure.measured]
+    # `is False`, never `not passed`: a row with no pass mark has passed
+    # None, and `not None` is true. `gated` excludes those already, and
+    # saying so here means it still holds if that ever changes.
+    failed = [measure for measure in measured if measure.passed is False]
 
     lines.append("")
-    footer = (
-        f"  {len(measured) - len(failed)}/{len(result['measures'])}"
-        " checks pass"
-    )
-    awaiting = [
-        measure
-        for measure in result["measures"]
-        if not measure.measured and measure.unmeasured_reason == NOT_MEASURED
-    ]
-    if awaiting:
-        footer += f"; {len(awaiting)} await an executor run"
-    if unmeasured - len(awaiting):
-        footer += (
-            f"; {unmeasured - len(awaiting)} await a run that applies and undoes"
-        )
+    footer = f"  {len(measured) - len(failed)}/{len(gated)} checks pass"
+
+    # Grouped by reason, so each unmeasured row says which run would measure
+    # it. One phrase for all of them used to be "await an executor run", which
+    # was the wrong thing to say about a detector row.
+    waiting = {}
+    for measure in gated:
+        if measure.measured:
+            continue
+        phrase = AWAITING.get(measure.unmeasured_reason, measure.unmeasured_reason)
+        waiting[phrase] = waiting.get(phrase, 0) + 1
+
+    for phrase, count in sorted(waiting.items()):
+        footer += f"; {count} {phrase}"
+
     lines.append(footer + ".")
 
     return "\n".join(lines)

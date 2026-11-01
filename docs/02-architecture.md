@@ -26,7 +26,7 @@ Other components:
 - Services used by every node: policy (versioned), detectors, budget meter, checkpointer, journal writer, memory store.
 
 ## Allowed dependencies
-Engine: langgraph, langchain-core, langchain-ollama, langchain-mcp-adapters, mcp, a SQLite checkpointer for LangGraph, a Windows OCR binding, pytest.
+Engine: langgraph, langchain-core, langchain-ollama, langchain-mcp-adapters, mcp, a SQLite checkpointer for LangGraph, a Windows OCR binding, pypdf (PDF text for the detectors and peek_file; approved 2026-10-30, D21), pytest.
 App: tauri 2, react, typescript.
 Anything else needs approval. Record it in docs/04-decisions.md.
 

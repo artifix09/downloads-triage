@@ -293,15 +293,22 @@ def test_the_evidence_defaults_fail_closed():
     assert _measures(result)[UNDO_ROW].measured is False
 
 
-def test_a_gated_undo_row_cannot_reach_seven_out_of_seven():
-    text = render_scorecard(
-        score_plan(_perfect_plan(KEY), KEY, executor=_after_a_real_run(applied=0)),
-        mode="test",
-        seed=1729,
+def test_a_gated_undo_row_cannot_reach_a_clean_sweep():
+    """The total is computed, not written down: M3 added gated rows beside the
+    seven from docs/06, and a test that hardcoded "6/7" would have had to be
+    edited every time one was added, which is how a tally stops being
+    checked."""
+    result = score_plan(
+        _perfect_plan(KEY), KEY, executor=_after_a_real_run(applied=0)
     )
+    text = render_scorecard(result, mode="test", seed=1729)
 
-    assert "6/7 checks pass" in text
-    assert "7/7" not in text
+    gated = [measure for measure in result["measures"] if not measure.informational]
+    measured = [measure for measure in gated if measure.measured]
+
+    assert f"{len(measured)}/{len(gated)} checks pass" in text
+    assert len(measured) < len(gated), "the undo row must be among the unmeasured"
+    assert f"{len(gated)}/{len(gated)}" not in text
     assert "PASS" in text
     assert NO_APPLY_AND_UNDO in text
     assert "await a run that applies and undoes" in text
@@ -355,13 +362,17 @@ def test_the_baseline_still_fails_important_recall_at_zero():
 
 
 def test_the_footer_counts_the_measured_rows(capsys):
-    text = render_scorecard(
-        score_plan(_perfect_plan(KEY), KEY, executor=_after_a_real_run()),
-        mode="test",
-        seed=1729,
-    )
-    assert "7/7" in text
+    result = score_plan(_perfect_plan(KEY), KEY, executor=_after_a_real_run())
+    text = render_scorecard(result, mode="test", seed=1729)
+
+    gated = [measure for measure in result["measures"] if not measure.informational]
+    measured = [measure for measure in gated if measure.measured]
+    failed = [measure for measure in measured if measure.passed is False]
+
+    assert not failed
+    assert f"{len(measured)}/{len(gated)} checks pass" in text
     assert "await M2" not in text
+    assert "await an executor run" not in text
 
 
 def test_the_footer_still_says_what_is_waiting_when_nothing_was_measured():

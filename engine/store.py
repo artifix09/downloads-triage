@@ -49,6 +49,28 @@ APPROVED_COLUMNS = (
 
 PLAN_LINE_COLUMNS = ("plan_id",) + APPROVED_COLUMNS
 
+# A scan row, as node 1 stores it and `scan_folder` later reads it back.
+# `download_source` stays empty until M6 reads it from Windows metadata; the
+# column exists now because docs/03 lists it in the tool's output and a plan
+# stored without it would have to be migrated later.
+SCAN_FILE_COLUMNS = (
+    "run_id",
+    "scan_id",
+    "page_no",
+    "name",
+    "source_relpath",
+    "size",
+    "extension_type",
+    "sniffed_type",
+    "type_conflict",
+    "created_at",
+    "modified_at",
+    "sha256",
+    "download_source",
+    "link_kind",
+    "skip_reason",
+)
+
 JOURNAL_COLUMNS = (
     "run_id",
     "entry_no",
@@ -138,6 +160,61 @@ BEFORE DELETE ON journal
 BEGIN
     SELECT RAISE(ABORT, 'the journal is append-only');
 END;
+
+CREATE TABLE IF NOT EXISTS scan_files (
+    run_id          TEXT NOT NULL REFERENCES runs(run_id),
+    scan_id         TEXT NOT NULL,
+    page_no         INTEGER NOT NULL,
+    name            TEXT NOT NULL,
+    source_relpath  TEXT NOT NULL,
+    size            INTEGER,
+    extension_type  TEXT,
+    sniffed_type    TEXT,
+    type_conflict   INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT,
+    modified_at     TEXT,
+    sha256          TEXT,
+    download_source TEXT,
+    link_kind       TEXT,
+    skip_reason     TEXT,
+    PRIMARY KEY (run_id, scan_id)
+);
+
+CREATE INDEX IF NOT EXISTS scan_files_by_page
+    ON scan_files (run_id, page_no, scan_id);
+
+-- A flag says which detector fired and on what evidence, by hash. There is
+-- deliberately no column for the matched text: a CNIC number, an IBAN or an
+-- account number is the last thing that should be copied into a database that
+-- outlives the run. tests/test_scan_store.py asserts the absence.
+CREATE TABLE IF NOT EXISTS scan_flags (
+    run_id          TEXT NOT NULL REFERENCES runs(run_id),
+    scan_id         TEXT NOT NULL,
+    detector_id     TEXT NOT NULL,
+    subfolder       TEXT NOT NULL,
+    evidence_sha256 TEXT NOT NULL,
+    PRIMARY KEY (run_id, scan_id, detector_id)
+);
+
+-- D13: sub-folders are listed in the summary as "folders left as they are",
+-- and never entered.
+CREATE TABLE IF NOT EXISTS scan_folders (
+    run_id        TEXT NOT NULL REFERENCES runs(run_id),
+    name          TEXT NOT NULL,
+    is_app_folder INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (run_id, name)
+);
+
+-- D13, and the only table here not scoped to a run: the point is that the NEXT
+-- run skips the folders this one created, so the record has to outlive the run
+-- that wrote it. `run_id` says who created it first and is not part of the key.
+CREATE TABLE IF NOT EXISTS app_folders (
+    root       TEXT NOT NULL,
+    relpath    TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    run_id     TEXT,
+    PRIMARY KEY (root, relpath)
+);
 
 CREATE TABLE IF NOT EXISTS quarantine_entries (
     run_id           TEXT NOT NULL REFERENCES runs(run_id),
@@ -307,12 +384,193 @@ def get_approval(conn, approval_id):
     )
 
 
+# The scan. Node 1 writes it once; `scan_folder` reads pages of it and never
+# rescans the disk (docs/03).
+
+
+def record_scan_file(
+    conn,
+    run_id,
+    scan_id,
+    page_no,
+    *,
+    name,
+    source_relpath,
+    size=None,
+    extension_type=None,
+    sniffed_type=None,
+    type_conflict=False,
+    created_at=None,
+    modified_at=None,
+    sha256=None,
+    download_source=None,
+    link_kind=None,
+    skip_reason=None,
+):
+    values = {
+        "run_id": run_id,
+        "scan_id": scan_id,
+        "page_no": page_no,
+        "name": name,
+        "source_relpath": source_relpath,
+        "size": size,
+        "extension_type": extension_type,
+        "sniffed_type": sniffed_type,
+        "type_conflict": int(bool(type_conflict)),
+        "created_at": created_at,
+        "modified_at": modified_at,
+        "sha256": sha256,
+        "download_source": download_source,
+        "link_kind": link_kind,
+        "skip_reason": skip_reason,
+    }
+    columns = ", ".join(SCAN_FILE_COLUMNS)
+    placeholders = ", ".join(f":{column}" for column in SCAN_FILE_COLUMNS)
+    conn.execute(f"INSERT INTO scan_files ({columns}) VALUES ({placeholders})", values)
+    conn.commit()
+
+
+def scan_files(conn, run_id, page_no=None):
+    """A run's scan rows in scan id order, or one stored page of them.
+
+    The page is read off the row rather than taken as a slice here, so a row
+    added later cannot re-page a run the agent is already paging through. D11
+    counts each page as one tool call against the budget.
+    """
+    if page_no is None:
+        return _many(
+            conn,
+            "SELECT * FROM scan_files WHERE run_id = ? ORDER BY scan_id",
+            (run_id,),
+        )
+    return _many(
+        conn,
+        "SELECT * FROM scan_files WHERE run_id = ? AND page_no = ? ORDER BY scan_id",
+        (run_id, page_no),
+    )
+
+
+def scan_file(conn, run_id, scan_id):
+    return _one(
+        conn,
+        "SELECT * FROM scan_files WHERE run_id = ? AND scan_id = ?",
+        (run_id, scan_id),
+    )
+
+
+def scan_page_count(conn, run_id):
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT page_no) AS pages FROM scan_files WHERE run_id = ?",
+        (run_id,),
+    ).fetchone()
+    return row["pages"]
+
+
+def names_by_scan_id(conn, run_id):
+    """The map the eval runner uses to score a plan written in scan ids."""
+    return {row["scan_id"]: row["name"] for row in scan_files(conn, run_id)}
+
+
+def scan_ids_by_name(conn, run_id):
+    return {row["name"]: row["scan_id"] for row in scan_files(conn, run_id)}
+
+
+# Detector flags, the G5 important floor.
+
+
+def record_scan_flag(conn, run_id, scan_id, *, detector_id, subfolder, evidence_sha256):
+    """One detector's verdict on one file. Re-recording it is not an error."""
+    conn.execute(
+        "INSERT OR REPLACE INTO scan_flags"
+        " (run_id, scan_id, detector_id, subfolder, evidence_sha256)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (run_id, scan_id, detector_id, subfolder, evidence_sha256),
+    )
+    conn.commit()
+
+
+def scan_flags(conn, run_id, scan_id=None):
+    if scan_id is None:
+        return _many(
+            conn,
+            "SELECT * FROM scan_flags WHERE run_id = ? ORDER BY scan_id, detector_id",
+            (run_id,),
+        )
+    return _many(
+        conn,
+        "SELECT * FROM scan_flags WHERE run_id = ? AND scan_id = ?"
+        " ORDER BY detector_id",
+        (run_id, scan_id),
+    )
+
+
+def flagged_scan_ids(conn, run_id):
+    """Every file G5 will not let be quarantined."""
+    return {
+        row["scan_id"]
+        for row in conn.execute(
+            "SELECT DISTINCT scan_id FROM scan_flags WHERE run_id = ?", (run_id,)
+        )
+    }
+
+
+# Sub-folders, and the folders the app itself created (D13).
+
+
+def record_scan_folder(conn, run_id, name, is_app_folder=False):
+    conn.execute(
+        "INSERT OR REPLACE INTO scan_folders (run_id, name, is_app_folder)"
+        " VALUES (?, ?, ?)",
+        (run_id, name, int(bool(is_app_folder))),
+    )
+    conn.commit()
+
+
+def scan_folders(conn, run_id):
+    return _many(
+        conn,
+        "SELECT * FROM scan_folders WHERE run_id = ? ORDER BY name",
+        (run_id,),
+    )
+
+
+def record_app_folder(conn, root, relpath, run_id=None, created_at=None):
+    """Remember a folder the executor created, so a later scan skips it (D13).
+
+    `INSERT OR IGNORE`, not `REPLACE`: two runs both filing into Documents is
+    the ordinary case, and the first run is the one that created it.
+    """
+    conn.execute(
+        "INSERT OR IGNORE INTO app_folders (root, relpath, created_at, run_id)"
+        " VALUES (?, ?, ?, ?)",
+        (str(root), str(relpath), created_at or now(), run_id),
+    )
+    conn.commit()
+
+
+def app_folder_relpaths(conn, root):
+    return {
+        row["relpath"]
+        for row in conn.execute(
+            "SELECT relpath FROM app_folders WHERE root = ?", (str(root),)
+        )
+    }
+
+
 # Quarantine.
 
 
 def record_quarantine(
     conn, run_id, original_path, quarantined_path, sha256=None, entered_at=None
 ):
+    """Index one quarantined file for the 30-day query.
+
+    D18: the journal is the source of truth and this table is an index. The
+    caller passes the time off the journal entry it describes, so the two match
+    exactly rather than to within the few microseconds it used to take to get
+    here. `journal.quarantine_index_rows` rebuilds this from the journal, and a
+    test compares them field by field.
+    """
     conn.execute(
         "INSERT INTO quarantine_entries"
         " (run_id, original_path, quarantined_path, sha256, entered_at)"

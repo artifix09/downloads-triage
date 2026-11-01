@@ -24,6 +24,10 @@ from engine import store
 
 GENESIS_HASH = "0" * 64
 
+# The entry that says a file really entered quarantine. One copy, named here
+# because `quarantine_index_rows` and the executor both mean the same event.
+QUARANTINE_DONE = "quarantine_done"
+
 # docs/03: the actor is the person, the agent, a guard or the executor.
 ACTORS = ("person", "agent", "guard", "executor")
 
@@ -118,6 +122,30 @@ def entries(conn, run_id, event=None):
         parameters.append(event)
     sql += " ORDER BY entry_no"
     return [dict(row) for row in conn.execute(sql, parameters)]
+
+
+def quarantine_index_rows(conn, run_id):
+    """What `store.quarantine_entries` should hold, read off the journal.
+
+    D18: the journal is the source of truth for quarantine dates and the table
+    is an index for the 30-day query. Every fact in that table is already here,
+    in a sequence that is append-only and hash-chained, so if the two disagree
+    this one is right.
+
+    Only `quarantine_done` counts. A refusal or a skip means no file moved, so
+    there is nothing to index, and a `move_done` is a move into a category
+    folder rather than a quarantine.
+    """
+    return [
+        {
+            "run_id": row["run_id"],
+            "original_path": row["path_before"],
+            "quarantined_path": row["path_after"],
+            "sha256": row["file_hash"],
+            "entered_at": row["time"],
+        }
+        for row in entries(conn, run_id, event=QUARANTINE_DONE)
+    ]
 
 
 def verify_chain(conn, run_id, check_head=True):

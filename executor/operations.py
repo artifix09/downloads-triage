@@ -30,13 +30,12 @@ Every operation runs the same sequence, and the order is the safety:
 
 from __future__ import annotations
 
-import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from engine import journal, paths, store
+from engine import hashing, journal, paths, store
 from executor import fault
 
 MOVE = "move"
@@ -53,7 +52,6 @@ LOCKED = "locked"
 MISSING = "missing"
 NOT_A_FILE = "not-a-file"
 
-READ_CHUNK = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -71,12 +69,9 @@ class Result:
         return self.status == DONE
 
 
-def sha256_of_file(path):
-    digest = hashlib.sha256()
-    with open(str(path), "rb") as handle:
-        for block in iter(lambda: handle.read(READ_CHUNK), b""):
-            digest.update(block)
-    return digest.hexdigest()
+# Re-exported so `from executor.operations import sha256_of_file` still works:
+# evals/oracle.py imports it from here, and the engine is where it lives now.
+sha256_of_file = hashing.sha256_of_file
 
 
 def same_volume(source, target):
@@ -122,12 +117,16 @@ def next_free_target(target):
         number += 1
 
 
-def _ensure_folder(conn, run_id, folder, approval_id):
-    """Create the folders a target needs, journaling each one we make.
+def _ensure_folder(conn, run_id, root, folder, approval_id):
+    """Create the folders a target needs, journaling and recording each one.
 
     Journaled because undo may not remove them — `rmdir` is a delete — so undo
-    has to know which empty folders it is allowed to leave behind, and D13 needs
-    the folders the app created to be recognisable on a later run.
+    has to know which empty folders it is allowed to leave behind.
+
+    Recorded in `app_folders` because D13 says the folders the app created are
+    the ones a later scan skips, and until M3 that record did not exist: the
+    journal named them, but nothing could ask "is this folder ours?" without
+    replaying every run. The store answers it directly, and outlives the run.
     """
     folder = Path(folder)
     missing = []
@@ -138,15 +137,24 @@ def _ensure_folder(conn, run_id, folder, approval_id):
             break
         walk = walk.parent
 
+    root_resolved = paths.resolve_real(root)
+
     for path in reversed(missing):
         path.mkdir()
-        journal.append(
+        entry = journal.append(
             conn,
             run_id,
             actor="executor",
             event="folder_created",
             path_after=path,
             approval_id=approval_id,
+        )
+        store.record_app_folder(
+            conn,
+            root_resolved,
+            paths.resolve_real(path).relative_to(root_resolved).as_posix(),
+            run_id=run_id,
+            created_at=entry["time"],
         )
 
 
@@ -340,7 +348,7 @@ def apply_operation(
         output_="numbered by G10 to avoid a clash" if numbered else None,
     )
 
-    _ensure_folder(conn, run_id, final.parent, approval_id)
+    _ensure_folder(conn, run_id, root, final.parent, approval_id)
 
     try:
         _rename(source, final)
@@ -366,7 +374,7 @@ def apply_operation(
             approval_id=approval_id, file_hash=actual_sha256, file_id=file_id,
         )
 
-    journal.append(
+    entry = journal.append(
         conn,
         run_id,
         actor="executor",
@@ -380,12 +388,16 @@ def apply_operation(
     )
 
     if record_quarantine:
+        # The journal entry's own time, not a fresh one (D18). The index is an
+        # index: it must say exactly what the entry it describes says, so the
+        # two can be compared rather than merely assumed to agree.
         store.record_quarantine(
             conn,
             run_id,
             original_path=source,
             quarantined_path=final,
             sha256=actual_sha256,
+            entered_at=entry["time"],
         )
 
     return Result(

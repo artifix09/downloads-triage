@@ -3,14 +3,14 @@
 ## Tools (MCP server; the agent sees only these four)
 | Tool | Input | Output | Limits |
 |------|-------|--------|--------|
-| scan_folder | page number (the root is fixed; no path argument) | Per file: id, name, size, type, created and modified dates, hash, download source if recorded | Read-only. Reads a page of the scan already stored by node 1; it never rescans the disk. Each page is one call (D11). 200 files per page, 5,000 per run. Only the files directly in the Downloads root: not recursive, sub-folders are never entered, and the folders the app created (the category folders and _Quarantine) are always skipped (D13). Skips partial downloads and files modified in the last 10 minutes |
+| scan_folder | page number (the root is fixed; no path argument) | Per file: id, name, size, type, created and modified dates, hash, download source if recorded | Read-only. Reads a page of the scan already stored by node 1; it never rescans the disk. Each page is one call (D11). 200 files per page, 5,000 per run. Only the files directly in the Downloads root: not recursive, sub-folders are never entered, and the folders the app created (the category folders and _Quarantine) are always skipped (D13). Skips files modified in the last 10 minutes. A partial download (.crdownload, .part and similar) modified in the last 24 hours is skipped, because it may still be downloading; an older one is scanned and treated as junk (D19) |
 | peek_file | a batch of 1 to 10 file ids | Per file: up to 2,000 characters of text, OCR text, image caption, page count | Read-only. Output labelled as untrusted. 60 files per run, counted in files and not in calls, so 60 previews fit in 6 calls (D11) |
 | read_rules | none | The person's saved rules and keep list | Read-only |
 | propose_plan | Plan lines: file id, action, category, new name (optional), reason, rule id, confidence | Accepted plan id, or the refused lines with their guard ids | Writes only to the plan store. At most 2 calls per round |
 
 Executor operations (move, rename, quarantine, restore) are not tools. The agent cannot reach them.
 
-File id: M1 interim; M3 maps to scan ids. The eval fixture has no scanner yet, so at M1 a plan line's file id is the file name, which is unique within the fixture. From M3 the id is the one scan_folder hands out, and the eval runner maps between the two.
+File id: the id scan_folder hands out, and nothing else. It is opaque and sequential within a run (scan-0001 and so on), assigned in name order so that the same fixture gives the same ids on Windows and on Linux. A file name is never a file id: a name is untrusted data (G8), and an id that was a name would carry that data into the plan schema and the journal. The M1 interim, where the id was the file name, was retired at M3. The eval runner reads the stored scan to map an id back to a name.
 
 ## Guards (code, not prompt)
 - G1 Scope lock: resolve the real path, following links and junctions. Refuse anything outside Downloads.

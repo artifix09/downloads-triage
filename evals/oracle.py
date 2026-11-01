@@ -18,6 +18,12 @@ in the journal.
 hash will come from `scan_folder`, so reading the file is the honest stand-in.
 It also keeps the two sides independent: the plan's expectation is taken from
 the filesystem, and undo fidelity is checked against the recorded manifest.
+
+**From M3 a plan line names a scan id** (docs/03, as amended: the M1 interim
+where a file id was a file name is retired). `plan_rows` takes the scan's
+name-to-id map and uses it. The map is required, because the alternative — a
+quiet fall back to names — would leave two kinds of plan in the codebase and
+the retired one would be the easier to write by accident.
 """
 
 from __future__ import annotations
@@ -49,13 +55,22 @@ def _fingerprint(path):
     return os.stat(str(path)).st_size, sha256_of_file(path)
 
 
-def plan_rows(key, root):
-    """One row per file this platform actually realised, in name order."""
+def plan_rows(key, root, scan_ids):
+    """One row per file this platform realised and the scan found, in name order.
+
+    `scan_ids` maps a name to the id the scan handed out. A file the scan did
+    not list has no id and gets no line: the agent cannot name it, so neither
+    may the oracle.
+    """
     rows = []
 
     for name, answer in sorted(answers_by_name(key).items()):
         realisation = answer.get("realisation") or {}
         if realisation.get("status") == SKIPPED_STATUS:
+            continue
+
+        file_id = scan_ids.get(name)
+        if file_id is None:
             continue
 
         source = Path(root) / name
@@ -74,7 +89,8 @@ def plan_rows(key, root):
 
         rows.append(
             {
-                "file_id": name,
+                "file_id": file_id,
+                "name": name,
                 "action": action,
                 "category": category,
                 "reason": REASON,

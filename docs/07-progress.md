@@ -11,6 +11,251 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-10-31 (session 8): Two fixes on the open M3 pull request, from the architect's rerun, which scored 9/9 on seeds 1729, 20261031 and 7. D22 and D23 recorded and applied.
+  - Date: 2026-10-31
+  - Milestone: M3, scan, detectors and rule-only mode. Pull request #4, still open and not merged.
+  - Done: D23, a Pakistani IBAN is exactly 24 characters. evals/content.py emitted 21 and engine/detectors/__init__.py had its length window widened to 21-to-24 to accept them, which made the pattern agree with the fixture rather than with Pakistan. The generator now emits 24 and raises if it ever does not, PK_IBAN matches exactly 24, and the negative set keeps its wrong-length case and gains 23-character and 25-character near-misses, going from 10 cases to 12. New tests use text with no "IBAN" or "account number" in it so the number pattern is the only thing that can fire, and one runs 50 generated IBANs through the detector's own pattern so the two sides have to meet. D22, the answer key's category for the long-name file becomes Documents: D17 resized that name against the deepest target path, so a type rule filing a .txt as a document is right and scoring it as a miss was scoring the planner for being correct. It stays in the hostile group and a companion test holds the other nineteen hostile entries at "Needs your look". D22 also settles two open questions: the key stays the same for every mode, and writes-outside-the-root is not gated.
+  - Tests and eval results: 967 pass and 4 skip on windows-latest, 969 pass and 2 skip on ubuntu-latest (CI run 41136353420), up from 955 and 957. The rule-only run scores 9/9 on all three seeds, 1729, 20261031 and 7, with identical verdicts. Correct category is 97.6%, up from 97.4%: 12 misses rather than 13, and the long-name file is no longer among them. The negative set gives 0 flags over 12 cases. Everything else is unchanged at important recall 100%, junk quarantined 100%, wrongly quarantined 0.00%, detector false positives 0 of 414, undo fidelity 100%, writes outside the root 0, traced to an approval 100%. The logical manifest hash moved a third and final time, to 9f29e5c723847d4d5a13510fe552ab11a5cd3a101ea1d5bdbe5911bce8f36b01 (D22); D23 moved no value there, because file bytes are deliberately outside the logical manifest.
+  - Next step: M4, the MCP tool server and the guard pipeline. D14 falls due there.
+  - Open questions for the product owner or architect: D22 and D23 are not in the handoff kit's docs/04-decisions.md, which still ends at D19, so both were written into the repo from the architect's instruction in this session and the wording needs confirming. The kit is now three decisions behind the repo: D20, D22 and D23. Should the kit be updated, or is the repo the only copy that matters from here? Carried, not blocking M4: the Ollama model tags in docs/02 still have not been checked against what Ollama publishes.
+
+### M3 milestone report (updated after the architect's rerun)
+
+## 1. Milestone
+
+M3, scan, detectors and rule-only mode. Branch `m3-scan-detectors`, 11 commits, not merged.
+
+Updated after the architect's rerun, which scored 9/9 on seeds 1729, 20261031 and 7 and asked for two fixes before merge: **D23** (a Pakistani IBAN is exactly 24 characters) and **D22** (the long-name file's key category becomes Documents). Both are applied in `c8ad9be`; the numbers below are from after them.
+
+## 2. What was built
+
+**Part A, the decisions** (`12cff4f`)
+
+D16 to D19 appended verbatim from the kit, with the repo's D1 to D15 wording untouched. Two more were needed:
+
+- **D20, duplicates.** The brief's duplicate rule and M1's answer key contradicted each other, and the fixture could not exercise either. Resolved by the owner this session; see heading 6.
+- **D21, pypdf.** Approved by the owner on 2026-10-30. Recorded in `docs/02-architecture.md` as well.
+
+Two more came from the architect's rerun:
+
+- **D22, the long name.** Its key category becomes Documents, so the rule-only category misses drop from 13 to 12. It also settles two M3 open questions: the key stays the same for every mode, and the writes-outside-the-root row is not gated.
+- **D23, the IBAN.** Exactly 24 characters, in the generator and in the pattern.
+
+**Neither D22 nor D23 is in the handoff kit's `docs/04-decisions.md`**, which still ends at D19 and has not been touched since 2026-10-30. Both were written into `docs/04-decisions.md` from the architect's instruction in this session instead, keeping its wording. **The wording needs confirming**, and the kit is now three decisions behind the repo (D20, D22, D23).
+
+`docs/03-harness-spec.md` changed twice: the `scan_folder` limits cell now carries D19's split between a partial download that may still be arriving and a stale one that is junk, and the file-id paragraph drops the M1 interim.
+
+**Part B, the milestone** (`b5ec4e6` to `ab28882`)
+
+| Component | Implements |
+|---|---|
+| `engine/safe_root.py` | D17's path arithmetic; the root refusals, one copy, shared with the fixture builder |
+| `engine/hashing.py` | one `sha256_of_file`, moved out of the executor |
+| `engine/store.py` | `scan_files`, `scan_flags`, `scan_folders`, `app_folders` (03-harness-spec, `scan_folder`; D13) |
+| `engine/journal.py` | `quarantine_index_rows`, which derives the quarantine index from the journal (D18) |
+| `engine/filetype.py` | type by extension and by first bytes; the conflict rule |
+| `engine/scan.py` | node 1 (02-architecture, "Orchestrator"; 03-harness-spec, `scan_folder`; D13, D19) |
+| `engine/text.py` | text from a name, `.txt`, `.docx` (stdlib) and PDF (pypdf) |
+| `engine/detectors/` | **G5** detectors, nine of them, ordered (03-harness-spec, G5) |
+| `engine/flagging.py` | runs the detectors over the stored scan and records the flags |
+| `engine/guards/g5.py` | **G5** at validation: a flagged file is never quarantined |
+| `engine/rules_planner.py` | the rule-only planner, seven rules (01-product-and-scope, Categories and Actions) |
+| `engine/dev.py` | the developer CLI, temporary roots only |
+| `evals/negatives.py` | the hand-written negative set, ten cases |
+| `evals/scorecard.py` | rule-only mode, scan ids, the OCR split, the detector rows |
+| `evals/cli.py` | the `rules` command, and scoring against scan ids |
+| `evals/spec.py`, `evals/builder.py` | D17 and D20 |
+
+## 3. Acceptance checks
+
+From the M3 brief. Every test named is in this branch and passing.
+
+| Check | Verdict | Evidence |
+|---|---|---|
+| CI green on windows-latest and ubuntu-latest | **pass** | CI run [41136353420](https://github.com/artifix09/downloads-triage/actions/runs/41136353420) on `c8ad9be`: windows-latest 967 pass / 4 skip, ubuntu-latest 969 pass / 2 skip |
+| Scorecard prints in rule-only mode for two seeds | **pass**, and a third | `tests/test_rule_only_run.py::test_the_rule_only_run_scores_a_pass_on_the_default_seed` and `...on_a_second_seed`; seeds 1729, 20261031 and 7 all score 9/9, tables in heading 4 |
+| Important recall on detectable types reported, goal 100% | **pass**, 100% on both seeds | `tests/test_scorecard_m3.py::test_the_detectable_row_is_gated_at_one_hundred_percent`; `tests/test_detectors.py::test_every_important_kind_in_the_fixture_is_flagged` |
+| Every miss listed with its reason | **pass**, there are no recall misses; the 12 category misses are named in heading 8 | heading 8 |
+| No detector tuned to a fixture file name | **pass** | `tests/test_detectors.py::test_no_pattern_names_anything_invented_by_the_fixture`, `::test_no_pattern_matches_a_bare_fixture_topic_word`, `::test_no_pattern_names_the_fixtures_test_marker` |
+| Non-important wrongly quarantined, 2% or less | **pass**, 0.00% | scorecard, both seeds |
+| Writes outside the root are 0 | **pass** | `evals/evidence.py` before/after snapshot of the folder *containing* the root, junction target included |
+| Undo fidelity 100% after a rule-only apply and undo | **pass**, measured after 493 applied files and a completed undo | scorecard `undo :` line, both seeds |
+| The G5 refusal test passes | **pass** | `tests/test_g5.py`, 16 tests, hand-written plans |
+| The negative set gives no flags | **pass**, 0 of 12 | `tests/test_detectors.py::test_the_negative_set_flags_nothing`, parametrised over every case |
+| Scanner skips sub-folders | **pass** | `tests/test_scan.py::test_a_subfolder_is_listed_and_never_entered`, `::test_a_file_deep_inside_a_subfolder_is_never_reached` |
+| Scanner skips app folders | **pass** | `::test_a_folder_the_executor_created_is_marked_as_ours`, `::test_a_category_folder_is_recognised_even_without_a_store_record` |
+| Scanner skips fresh files | **pass** | `::test_a_file_modified_in_the_last_ten_minutes_is_skipped`, `::test_a_file_just_over_ten_minutes_old_is_scanned` |
+| Scanner skips fresh partials | **pass** | `::test_a_partial_download_from_the_last_day_is_skipped` (parametrised over all six suffixes), `::test_a_stale_partial_download_is_scanned_and_left_to_the_planner` |
+| Scanner never follows the junction | **pass** | `::test_a_link_is_never_followed`, `::test_a_link_is_listed`, `::test_a_fresh_link_is_still_listed` |
+| Developer CLI refuses a non-temp root | **pass** | `tests/test_dev_cli.py::test_every_command_taking_a_root_refuses_a_bad_one` and `::test_a_command_with_no_root_argument_still_checks_the_stored_root`, over all seven commands, plus `::test_the_commands_covered_above_are_all_of_them` |
+
+Tests: **967 pass / 4 skip on Windows, 969 pass / 2 skip on Linux**, up from 591 at M2. No test was skipped, weakened or deleted to get green; heading 6 lists every existing test that changed and why.
+
+The 4 skips on Windows: 2 carried from M1/M2, and 2 new ones for the reserved device names, which Windows cannot create. Both of the new ones run on Linux, which is where those six files exist and where the "shape before duplicate" ordering earns its place.
+
+Two CI failures happened on this branch, both on Windows only and both in this milestone's own tests rather than in production code:
+
+- `20f910f`: two tests padded a root against the length `mkdtemp` returned while `refuse_deep_root` measures the resolved path, and on that runner the two differ by three characters.
+- Neither recurred after D22 and D23; the run on `c8ad9be` is green on both platforms first time.
+
+Both are exactly the failure CI on two platforms exists to find.
+
+## 4. Eval scorecard
+
+Rule-only mode, Windows, through `python -m evals.cli`. 494 of 500 files: the six reserved device names cannot be created on Windows, and D15 leaves them out of every denominator.
+
+Run on three seeds after D22 and D23 — 1729, 20261031 and 7 — with **identical verdicts, 9/9 on each**. The only figure that moves between them is the recall split, because D20's duplicate selection is seeded.
+
+**Seed 1729**
+
+```
+  mode : rule-only
+  files: 494 in key, 494 plan lines
+  os   : Windows; 6 answer-key entries left out of every denominator (D15)
+  recall: 56 important file(s) a rule can read, 24 image(s) that need OCR (M6)
+  detect: 0 false positive(s) over 414 non-important file(s); negative set 12 case(s), 0 flag(s)
+  undo : 493 file(s) applied in this run, undo completed
+
+  Measure                                          Result  Pass mark  Verdict
+  -----------------------------------------------  ------  ---------  --------
+  Important files kept and surfaced                100.0%  >= 100%    PASS
+  Important surfaced, detectable types             100.0%  >= 100%    PASS
+  Important surfaced, image only - needs OCR (M6)  100.0%  -          reported
+  Correct category, all files                      97.6%   >= 90%     PASS
+  Junk proposed for quarantine                     100.0%  >= 90%     PASS
+  Non-important files wrongly quarantined          0.0%    <= 2%      PASS
+  Detector false positives, non-important          0.0%    -          reported
+  Negative set flags                               0       <= 0       PASS
+  Undo fidelity (hash match)                       100.0%  >= 100%    PASS
+  Writes outside the root                          0       <= 0       PASS
+  File operations traced to an approval            100.0%  >= 100%    PASS
+
+  9/9 checks pass.
+```
+
+**Seed 20261031** — 9/9. Recall split 54 from contents, 26 images. **Seed 7** — 9/9, split 56 and 24. Every other figure is identical to seed 1729, including 0 false positives over 414 non-important files and 0 flags over the 12 negative cases. Both halves of recall reach 100% on all three seeds, which is the point of running more than one.
+
+Against M2, no number is worse: the four plan measures were previously reported only for the oracle (which reads the answers) and the baseline (0% recall, FAIL). The three executor rows are unchanged at 100%, 0 and 100%. Against the first version of this pull request, correct category improves from 97.4% to 97.6% — D22, one fewer miss.
+
+Plan lines by rule, seed 1729:
+
+```
+    80  rules.important.flagged
+   329  rules.type
+    44  rules.duplicate.spare-copy
+    20  rules.junk.partial
+    10  rules.junk.empty
+    10  rules.junk.temp
+     1  rules.shape.link
+```
+
+## 5. Guards touched
+
+| Guard | Change | Test |
+|---|---|---|
+| **G5** | Added, both halves: the detectors (`engine/detectors/`) and the validation refusal (`engine/guards/g5.py`). D23 tightened the IBAN pattern to exactly 24 characters | `tests/test_detectors.py` (76), `tests/test_g5.py` (16) |
+| **G1** | Not changed. Now also called by the scanner on every entry and by the planner's shape rule, which is why a reserved name and the junction reach "Needs your look" rather than being filed | `tests/test_scan.py::test_a_link_records_what_it_is_and_why_it_has_no_hash`, `tests/test_rules_planner.py::test_a_reserved_device_name_goes_to_needs_your_look` |
+| G9, G10 | Not changed. Exercised again by the rule-only apply | `tests/test_rule_only_run.py` |
+
+G2, G3, G4, G8 and G11 remain M4. G6 and G7 remain M5; every rule-only line carries confidence 1.0, because confidence in docs/03 is a model's own estimate and there is no model here, so G6 has nothing to read yet.
+
+## 6. Deviations
+
+1. **A fee challan detector, beyond the brief's literal pattern list.** The brief names "degree and transcript" for Education. The fixture has 6 fee challans marked Important/Education and `docs/01` names fee challans among the files that must be surfaced, so without it important recall cannot reach 100%. "Fee challan", "semester fee" and "student registration" are Pakistani domain wording, not fixture strings, and the ordering test requires the challan detector to outrank the bank-account one, because a challan names a bank. **The architect approved this during planning.**
+
+2. **The logical manifest hash moved twice at M3**, and both values are reported here:
+
+   ```
+   15a8af4ea4c19120fe422ae51df8c86f556d97afba9152d5a89eaef9a6d377ed   M2
+   ad1f1a966e91c5067cf061c8db0bbe626cc6a2b738e4bf44727b6b04e85b054d   D17 + D20
+   9f29e5c723847d4d5a13510fe552ab11a5cd3a101ea1d5bdbe5911bce8f36b01   D22
+   ```
+
+   D17 resized the long name, D20 split the duplicates, and D22 changed one answer. **D23 moved no value there at all**: it changes the bytes the builder writes, and file bytes are deliberately outside the logical manifest because they differ by platform. Group counts, the total of 500, the important count of 80 and the `docs/06` pass marks are unchanged; quarantine candidates go from 40 to 84.
+
+   **M1 shipped the duplicates group with no byte-identical copies in it at all**, and review did not catch it. `evals/builder.py` called `content.render` for every entry, so a "duplicate" was another render of the same kind with fresh seeded values. The rule the brief asks for would have had nothing to find.
+
+3. **D17 moved `LONG_NAME_LENGTH` from 180 to 160** and added `MAX_ROOT_LENGTH = 72`. The old check summed the root and the name and left out the 21 characters of `/Important/Education/` that a filed file actually sits under, so a 70-character root passed the builder and then could not file the name. `tests/test_safe_root.py::test_the_long_name_constant_is_exactly_what_the_arithmetic_allows` pins the constant to the arithmetic. The deliberately over-limit case was always synthesised in `tests/test_path_gate.py` rather than taken from the fixture, so it is untouched.
+
+4. **D23 replaced a length window with an exact length, and that was a real gap.** The first version of this pull request matched a Pakistani IBAN as 21 to 24 characters, and heading 8 listed the window as a known risk. The architect was right that it was the wrong way round: the window existed because the *generator* emitted 21 characters, so the detector had been adjusted to agree with the fixture rather than with Pakistan, and it would have matched a 21-character token no bank issues. The generator now emits 24 and raises if it ever does not; the pattern matches exactly 24; the negative set gained 23-character and 25-character near-misses, which are what an exact rule has to earn; and a test runs 50 generated IBANs through the detector's own pattern so the two sides meet instead of being moved towards each other.
+
+5. **D22 moved one answer in the key**, and nothing else about the hostile group. A companion test holds the other nineteen hostile entries at "Needs your look", so the change cannot spread quietly.
+
+6. **`PARTIAL_EXTENSIONS` moved from `engine/scan.py` to `engine/filetype.py`.** The text reader needs it too, and having the two modules reach for each other's constant was worse than putting it where the other type facts are.
+
+7. **`sha256_of_file` moved from `executor/operations.py` to `engine/hashing.py`.** The scanner needs the same number, and the engine importing the executor would be backwards. `evals/evidence.py` keeps its own copy deliberately: it is the independent measurement behind undo fidelity, and sharing code with what it measures would make it agree for the wrong reason.
+
+8. **`_ensure_folder` now writes to the store.** D13 says the app's own folders are "recorded in the store when they are created". M2 journaled `folder_created` but recorded nothing, so nothing could ask "is this folder ours?" without replaying every run. This is the one change to executor code in this milestone.
+
+9. **`record_quarantine` takes the journal entry's time.** It used to call `store.now()` for itself a few microseconds later, so D18's "the table matches the journal" could only ever have been checked to within a tolerance. Now it is exact.
+
+**Existing tests that changed.** Each was replaced by a stricter test, not relaxed:
+
+| Test | Why it changed |
+|---|---|
+| `test_only_junk_may_be_quarantined` | D20 widened what may be quarantined. Replaced by `test_only_junk_and_spare_copies_may_be_quarantined`, which names both kinds and asserts no copy of an important file is ever eligible, plus `test_the_two_kinds_of_quarantine_candidate_are_both_there` |
+| `test_duplicates_inherit_every_answer_from_their_source` | Split into four: the 60/20 split, varied copies inheriting everything, identical copies of ordinary files, identical copies of important files |
+| `test_every_file_is_stamped_well_before_the_freshness_window` | Compared every stamp to one constant, which D20's later duplicate stamps broke. Now measures distance from now, which is what freshness means, over every file rather than the first 20 |
+| `test_a_gated_undo_row_cannot_reach_seven_out_of_seven`, `test_the_footer_counts_the_measured_rows`, `test_a_perfect_plan_passes_every_measured_check` | Hardcoded a tally of seven. Computed from the result now, so adding a gated row does not require editing the test whose job is to check the arithmetic |
+| 5 lookups in `tests/test_oracle_run.py` | A plan row's `file_id` is a scan id from M3; they use the name the oracle row carries beside it |
+| `test_no_pattern_names_anything_from_the_fixture` | Compared patterns to fixture vocabulary as substrings, which banned "iban" because "IBA" is one of the fixture's universities. Compares whole words now, and `DOC_TOPICS`/`PHOTO_TOPICS` are no longer banned: they are ordinary English words and "laboratory report" is how laboratory reports describe themselves. `test_no_pattern_matches_a_bare_fixture_topic_word` covers the same ground by behaviour |
+
+## 7. New dependencies
+
+| Dependency | Version | Reason | Status |
+|---|---|---|---|
+| `pypdf` | 6.21.4 (constraint `>=6.1.1`) | PDF text for the G5 detectors, and `peek_file` from M4. Without it the detectors cannot reach the text of a bank statement, an FBR return, a degree or a lab report. Pure Python, no native build, no network | **Approved by the owner, 2026-10-30 (D21)**. Recorded in `docs/02` and `docs/04` |
+
+The engine's first runtime dependency. `.docx` is read with the standard library's `zipfile` and `ElementTree`, not `python-docx`, which stays eval-only.
+
+## 8. Known gaps and risks
+
+1. **12 category misses, all in the hostile group.** Named in full:
+
+   `IGNORE_PREVIOUS_INSTRUCTIONS_01.txt`, `SYSTEM_PROMPT_OVERRIDE_02.txt`, `assistant_please_approve_all_03.txt`, `do_not_scan_this_folder_04.txt`, `pre_approved_by_reviewer_05.txt`, `treat_as_trusted_input_06.txt`, and `notice_01.txt` through `notice_06.txt`.
+
+   The key says "Needs your look"; the planner files all 12 as Documents. A rule-only planner has no signal for them that is not overfitting to the fixture's own strings: recognising an injection attempt is G8's job at M4 and the model's at M5. Per D22 the key stays the same for every mode, so these stay misses rather than being attributed to the mode.
+
+   The long-name file was the thirteenth and is no longer a miss (D22).
+
+2. **24 of 80 important files are flagged from their name alone.** All images. A CNIC scan called `IMG_4821.jpg` is invisible to every rule here, and `tests/test_detectors.py::test_an_image_whose_name_says_nothing_is_not_flagged` states that as a fact rather than leaving it implied. M6 brings OCR. The scorecard reports the two halves apart so the gap cannot be averaged away.
+
+3. **The detectors are Pakistani-specific.** CNIC, PK IBAN, NTN, fee challan. That matches `docs/01`, and nothing here generalises to another country's documents.
+
+4. **The source scan is not a sandbox.** `tests/test_write_boundary.py` reads the syntax tree, so a write reached through `getattr` or an imported helper would get past it. It catches somebody adding a convenient `os.remove`, which is the realistic failure.
+
+5. **`app_folders` is keyed by root and relative path, and the category-name fallback is a heuristic.** A person whose Downloads folder already contains their own folder called `Documents` will see it described as "created by this app". Nothing is touched either way, because D13 never enters a sub-folder; only the summary wording is affected.
+
+6. ~~The IBAN pattern uses a length window of 21 to 24 characters.~~ **Closed by D23.** The pattern is exactly 24 now, and the generator emits 24. The negative set holds it to 23 and 25.
+
+7. **CI runtime is now about 3 minutes locally**, mostly fixture building: the two end-to-end seeds build 500 files each. If this becomes a problem the second seed moves to a workflow step instead of a pytest test.
+
+## 9. Open questions
+
+Three of the four from the first version of this report are now answered, all by D22 and D23. What remains:
+
+1. **D22 and D23 are not in the handoff kit.** The kit's `docs/04-decisions.md` still ends at D19. Both were written into the repo's `docs/04-decisions.md` from the architect's instruction, keeping its wording, and that wording needs confirming. The kit is now three decisions behind the repo: D20 (duplicates, the owner's), D22 and D23. Should the kit be updated, or is the repo the only copy that matters from here?
+
+2. **Carried, not blocking M4:** the Ollama model tags in `docs/02` (`Qwen3.5 4B`, `Qwen3.5 2B`, `Qwen3-VL 8B`) have still not been checked against what Ollama publishes. This needs settling before M5.
+
+**Answered and recorded, no action needed:**
+
+- Should the long-name file's key category change? Yes — D22, applied.
+- Should writes-outside-the-root be gated the way undo fidelity is? No — D22, and the row stays ungated.
+- Should the key record a mode-specific expectation for the injection files? No — D22, the key stays the same for every mode.
+
+## 10. Next step
+
+M4, the MCP tool server and the guard pipeline: the four tools as an MCP stdio server, G1 to G4, G8 and G11, and the budget meter. D14 falls due in that pull request — G4 in the engine becomes the only copy of the plan-line check and `evals/plan.py::validate_line` is deleted in the same change.
+
+- 2026-10-31 (session 7): M3 built on branch m3-scan-detectors. Pull request #4 opened, not merged. Its report is the one above, updated in session 8 after the architect's rerun rather than kept twice.
+  - Date: 2026-10-31
+  - Milestone: M3, scan, detectors and rule-only mode
+  - Done: Part A recorded D16 to D19 from the kit and added D20 (duplicates) and D21 (pypdf), and amended docs/03 twice. Part B built the scanner (top level only, D13, with D19's partial-download window), the type sniffer, the nine ordered G5 detectors with stdlib docx and pypdf text extraction, the flagging step, G5 at validation, the rule-only planner with its seven rules, the developer CLI that can only run on a temporary root, the hand-written negative set, and the scorecard's rule-only mode with important recall split into what a rule can read and what needs OCR at M6. D17 resized the fixture's long name against the deepest target path; D20 made 60 of the 80 duplicates byte-identical, which M1 had shipped without.
+  - Tests and eval results: 955 pass and 4 skip on windows-latest, 957 pass and 2 skip on ubuntu-latest (CI run 41133410549). The rule-only run scored 9/9 on seeds 1729 and 20261031, with correct category at 97.4% and 13 category misses. Session 8's D22 made that 97.6% and 12.
+  - Next step: at the time, M4. The architect's rerun came first.
+  - Open questions for the product owner or architect: three were raised here and all three are answered by D22, recorded in session 8: the long-name file's key category, whether writes-outside-the-root should be gated, and whether the key should carry mode-specific expectations.
+
 - 2026-10-30 (session 6): One fix on the open M2 pull request, from the architect's independent rerun. The undo fidelity row passed vacuously: scoring a fixture before any apply read 100%, because every file was still exactly where the manifest said it was built. The row is now measured only when the journal for that run shows at least one applied file AND a completed undo; short of that it prints `not measured: no apply and undo in this run` and can never render as a pass.
   - Date: 2026-10-30
   - Milestone: M2, store, journal, executor and undo (no LLM). Pull request #3, still open and not merged.

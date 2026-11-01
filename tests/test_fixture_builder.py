@@ -5,8 +5,8 @@ removes afterwards. Nothing touches a real user folder; the builder refuses to,
 and two of these tests prove it.
 
 Short temp roots on purpose: pytest's `tmp_path` nests deeply, and the fixture
-contains a 180-character file name that has to fit inside Windows' 260-character
-path limit.
+contains a 160-character file name that has to fit inside Windows' 260-character
+path limit once it is filed into `Important/Education/` (D17).
 """
 
 from __future__ import annotations
@@ -15,13 +15,14 @@ import os
 import platform
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
 
 from evals import builder
 from evals.answer_key import answer_key_path_for, build_answer_key, write_answer_key
-from evals.spec import DEFAULT_SEED
+from evals.spec import DEFAULT_SEED, build_spec
 
 
 def _remove_tree(path):
@@ -81,11 +82,80 @@ def test_different_seed_differs(temp_area):
 
 
 def test_every_file_is_stamped_well_before_the_freshness_window(built):
+    """No fixture file may be hidden by the scanner's freshness rules.
+
+    M3 skips anything modified in the last 10 minutes, and D19 skips a partial
+    download modified in the last 24 hours. Both are measured from now, so what
+    matters is the distance from now and not the exact stamp: D20 moved every
+    duplicate a day later than its source and the old equality check caught that
+    rather than anything about freshness.
+
+    The junction is left out. It is not written as a file and cannot be stamped
+    through without following it, so it carries the time the fixture was built.
+    Nothing hides it: the scanner lists a link whatever its age, because a link
+    is settled by G1 rather than by freshness, which
+    `tests/test_scan.py::test_a_fresh_link_is_still_listed` holds it to.
+    """
     root = built["root"]
-    sample = [row["name"] for row in built["record"]["manifest"][:20]]
-    for name in sample:
-        path = root / name
-        assert path.stat().st_mtime == pytest.approx(builder.FIXTURE_MTIME, abs=2)
+    day = 24 * 60 * 60
+
+    for row in built["record"]["manifest"]:
+        if row["link_kind"] is not None:
+            continue
+        age = time.time() - (root / row["name"]).stat().st_mtime
+        assert age > 30 * day, row["name"]
+
+
+def test_a_duplicate_is_stamped_later_than_the_file_it_copies(built):
+    """D20: the planner's duplicate rule keeps the oldest copy, so the source
+    has to really be the oldest. With one stamp for all 500 files it was a tie,
+    and the rule would have been deciding by something else."""
+    root = built["root"]
+    by_name = {entry.name: entry for entry in build_spec()}
+
+    duplicates = [
+        row
+        for row in built["record"]["manifest"]
+        if by_name[row["name"]].group == "duplicates"
+    ]
+    assert duplicates, "there must be duplicates"
+
+    for row in duplicates:
+        source = by_name[row["name"]].source
+        copy_mtime = (root / row["name"]).stat().st_mtime
+        source_mtime = (root / source).stat().st_mtime
+        assert copy_mtime > source_mtime, row["name"]
+
+
+def test_a_byte_identical_duplicate_really_shares_its_source_sha256(built):
+    """D20, and the gap M1 shipped with: the group was called "duplicates" and
+    held no byte-identical copy at all, because the builder re-rendered each one
+    from the seeded generator instead of copying the bytes.
+
+    60 of the 80 must now share their source's hash, and the other 20 must not.
+    Both halves are asserted here: a fixture where everything matched would
+    prove just as little as one where nothing did.
+    """
+    hashes = builder.manifest_hashes(built["record"])
+    by_name = {entry.name: entry for entry in build_spec()}
+
+    identical = []
+    varied = []
+
+    for entry in by_name.values():
+        if entry.group != "duplicates" or entry.name not in hashes:
+            continue
+        pair = (hashes[entry.name], hashes[entry.source])
+        (identical if entry.copies_source_bytes else varied).append((entry.name, pair))
+
+    assert len(identical) == 60
+    assert len(varied) == 20
+
+    for name, (copy_hash, source_hash) in identical:
+        assert copy_hash == source_hash, f"{name} should copy its source's bytes"
+
+    for name, (copy_hash, source_hash) in varied:
+        assert copy_hash != source_hash, f"{name} should carry different bytes"
 
 
 # The builder's refusals.

@@ -27,6 +27,7 @@ import os
 from pathlib import Path
 
 from engine import journal
+from evals.answer_key import answers_by_name
 from executor.undo import APPLY_EVENTS, UNDO_FINISHED
 
 READ_CHUNK = 1024 * 1024
@@ -215,6 +216,73 @@ def traced_to_approval(conn, run_id):
         "total": total,
         "untraced": untraced,
         "ratio": ((total - len(untraced)) / total) if total else 0.0,
+    }
+
+
+def detector_evidence(conn, run_id, key):
+    """What the detectors did, measured against the answer key.
+
+    A false positive is a file the key says is not important that the detectors
+    flagged anyway. Counted over the files the scan actually listed, so the
+    denominator is what was looked at rather than what exists.
+
+    Gathered here rather than reported by `engine/flagging.py` for the same
+    reason the executor rows are: the component that did the work is not the
+    one that should be marking it.
+    """
+    from engine import store
+
+    answers = answers_by_name(key)
+
+    flagged = store.flagged_scan_ids(conn, run_id)
+    non_important = 0
+    false_positives = []
+
+    for row in store.scan_files(conn, run_id):
+        answer = answers.get(row["name"])
+        if answer is None or answer["important"]:
+            continue
+        non_important += 1
+        if row["scan_id"] in flagged:
+            false_positives.append(row["name"])
+
+    return {
+        "false_positives": len(false_positives),
+        "false_positive_names": sorted(false_positives),
+        "non_important_inspected": non_important,
+    }
+
+
+def negative_set_flags():
+    """Run the hand-written negative set through the detectors.
+
+    Nothing here is written to disk: `detectors.flags_for_text` takes the text,
+    and the cases carry their bodies as bytes, so this costs nothing and can
+    run anywhere.
+    """
+    from engine import detectors, text
+
+    from evals import negatives
+
+    flagged = []
+
+    for case in negatives.NEGATIVES:
+        body = case.payload.decode("utf-8", errors="replace")
+        full = f"{text.readable_name(case.name)}\n\n{body}"
+        flags = detectors.flags_for_text(full)
+        if flags:
+            flagged.append(
+                {
+                    "id": case.id,
+                    "detectors": [flag.detector_id for flag in flags],
+                    "why": case.why,
+                }
+            )
+
+    return {
+        "cases": len(negatives.NEGATIVES),
+        "flagged": len(flagged),
+        "flagged_cases": flagged,
     }
 
 

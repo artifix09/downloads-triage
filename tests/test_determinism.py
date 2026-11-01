@@ -148,6 +148,22 @@ def test_fake_cnics_start_with_nine_so_they_cannot_be_real():
 
 
 def test_fake_ibans_look_like_pakistani_ibans():
+    """D23: exactly 24 characters, which is what a Pakistani IBAN is.
+
+    The old shape here allowed 12 or 13 digits after the bank code, giving 20
+    or 21 characters, and the detector's length window had been widened to
+    accept them. The length is asserted on its own as well as through the
+    pattern, because the pattern is the thing most likely to be loosened again.
+    """
     rng = random.Random(3)
     for _ in range(20):
-        assert re.fullmatch(r"PK\d{2}TEST\d{12,13}", content.fake_iban(rng))
+        iban = content.fake_iban(rng)
+        assert len(iban) == 24
+        assert re.fullmatch(r"PK\d{2}TEST\d{16}", iban)
+
+
+def test_fake_ibans_use_a_bank_code_no_real_bank_uses():
+    """TEST, so a stray fixture file can never name a real institution."""
+    rng = random.Random(3)
+    for _ in range(20):
+        assert content.fake_iban(rng)[4:8] == "TEST"
