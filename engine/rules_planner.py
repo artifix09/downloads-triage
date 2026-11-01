@@ -178,14 +178,23 @@ def _duplicate_groups(rows):
 
 def plan_rows(conn, run_id, root):
     """One plan row per scanned file, in scan id order."""
-    rows = store.scan_files(conn, run_id)
+    return plan_rows_from(conn, run_id, root, store.scan_files(conn, run_id))
+
+
+def plan_rows_from(conn, run_id, root, rows):
+    """The same seven rules, over rows a caller already has.
+
+    `plan_rows` reads them from the store. The good mock at M4 reads them from
+    `scan_folder`, a page at a time, and passes them here, so the plan it
+    proposes comes from what the tools gave it rather than from a second copy
+    of the rules written for the mock.
+
+    It takes every row at once, not a page at a time, because the duplicate
+    rule groups by sha256 across the whole run: the oldest copy stays, and
+    which one that is cannot be known from one page.
+    """
     spare_copies = _duplicate_groups(rows)
-    planned = []
-
-    for row in rows:
-        planned.append(_plan_one(conn, run_id, root, row, spare_copies))
-
-    return planned
+    return [_plan_one(conn, run_id, root, row, spare_copies) for row in rows]
 
 
 def _line(row, *, action, category, rule_id, reason, subfolder=None):
