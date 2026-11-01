@@ -63,7 +63,7 @@ LABEL_KINDS = {
     "scan_folder": g8.SCAN_PAGE,
     "peek_file": g8.PREVIEW,
     "read_rules": g8.RULES,
-    "propose_plan": g8.SCAN_PAGE,
+    "propose_plan": g8.TOOL_RESULT,
 }
 
 

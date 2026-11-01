@@ -76,6 +76,11 @@ SCAN_FIELDS = (
 # refused preview and a refused plan line are different facts about a run.
 PEEK_REFUSED = "peek_refused"
 
+# The journal event for a plan line whose target G1 would refuse: a path that
+# could not be created, found before the person is shown the plan rather than
+# when the executor comes to carry it out.
+PLAN_TARGET_REFUSED = "plan_target_refused"
+
 
 def scan_folder(session, page=1):
     """One page of what node 1 stored. It never rescans (D11)."""
@@ -246,6 +251,44 @@ def propose_plan(session, lines):
                     "problems": list(refusal.problems),
                 }
                 for refusal in refusals
+            ]
+        }
+
+    # G1 on the other place a tool turns an id into a path: the target this
+    # line would create. The executor checks it too, before every move (M2),
+    # but catching it here means a person is never shown a plan with a line in
+    # it that could not be carried out. The fixture's 180-character name is
+    # the case that matters: it is filable, and one category deeper it would
+    # not be.
+    unfilable = []
+    for line_no, line in enumerate(lines, start=1):
+        target = _stored_line(session, line, known[line["file_id"]])["target_relpath"]
+        if target is None:
+            continue
+        reason = paths.check_target(session.root, Path(session.root) / target)
+        if reason is not None:
+            unfilable.append((line_no, line["file_id"], paths.refusal(reason, target)))
+
+    if unfilable:
+        for line_no, file_id, refusal in unfilable:
+            journal.append(
+                session.conn,
+                session.run_id,
+                actor="guard",
+                event=PLAN_TARGET_REFUSED,
+                rule_or_guard_id=paths.GUARD_ID,
+                input_=file_id,
+                output_=f"line {line_no}: {refusal}",
+            )
+        return {
+            "refused": [
+                {
+                    "line_no": line_no,
+                    "file_id": file_id,
+                    "guard_id": paths.GUARD_ID,
+                    "problems": [refusal],
+                }
+                for line_no, file_id, refusal in unfilable
             ]
         }
 

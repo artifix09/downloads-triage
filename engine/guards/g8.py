@@ -58,7 +58,14 @@ PREVIEW = "file-preview"
 SCAN_PAGE = "scan-page"
 RULES = "saved-rules"
 
-KINDS = (FILE_NAME, PREVIEW, SCAN_PAGE, RULES)
+# The harness's own answer to a tool call, such as the plan id propose_plan
+# gives back. It goes in an envelope like everything else, because one path in
+# and one path out is easier to be sure of than two, but it is labelled for
+# what it is: calling it a scan page would be describing the harness's own
+# words as a page of the person's files.
+TOOL_RESULT = "tool-result"
+
+KINDS = (FILE_NAME, PREVIEW, SCAN_PAGE, RULES, TOOL_RESULT)
 
 # Both markers in one pass. `re.subn` rather than `str.replace`, because
 # `replace` is one of the write primitives tests/test_write_boundary.py scans

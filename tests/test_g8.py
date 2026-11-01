@@ -192,8 +192,17 @@ def test_ordinary_content_is_not_journaled(run):
 # The kinds.
 
 
-def test_every_kind_is_one_of_the_three_docs03_names():
-    assert g8.KINDS == (g8.FILE_NAME, g8.PREVIEW, g8.SCAN_PAGE, g8.RULES)
+def test_the_kinds_are_the_ones_the_pipeline_labels():
+    """Four kinds of disk content, and one for the harness's own answer to a
+    tool call. A propose_plan reply labelled as a scan page would be calling
+    the harness's words a page of the person's files."""
+    assert g8.KINDS == (
+        g8.FILE_NAME,
+        g8.PREVIEW,
+        g8.SCAN_PAGE,
+        g8.RULES,
+        g8.TOOL_RESULT,
+    )
 
 
 def test_an_unknown_kind_is_a_programming_error():
