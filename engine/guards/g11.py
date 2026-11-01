@@ -8,11 +8,13 @@ There is exactly one place in the product where anything could leave, which is
 the request the harness makes of a model. This guard stands there and checks
 three things.
 
-**The destination.** Anything that is not loopback is refused while
-`cloud_model_enabled` is false, which is the default, so out of the box nothing
-leaves the machine. The host is compared against a list, never matched as a
-prefix: `127.0.0.1.evil.com` starts like loopback and resolves wherever its
-owner likes.
+**The destination.** Anything that is not loopback is refused unless the cloud
+switch is on, and the M4 brief is explicit that the switch "is off with no key
+set": `engine/policy.py::cloud_allowed` reads the flag and the key together, so
+a flag turned on by a stale settings file or a typo opens nothing. Out of the
+box nothing leaves the machine at all. The host is compared against a list,
+never matched as a prefix: `127.0.0.1.evil.com` starts like loopback and
+resolves wherever its owner likes.
 
 **Whole files.** Bytes never leave: the model plans from metadata and
 previews, and a payload carrying a thumbnail or a PDF is a bug worth stopping
@@ -70,12 +72,13 @@ def check_destination(destination, *, policy_=None):
     host = _host_of(destination)
     if host in LOCAL_HOSTS:
         return None
-    if policy_.cloud_model_enabled:
+    if policy_module.cloud_allowed(policy_):
         return None
 
     return (
         f"{GUARD_ID}: {host or destination!r} is not this machine, and the cloud"
-        " model is off; the local model is the default (docs/02)"
+        " model is off; the local model is the default (docs/02), and the"
+        " switch is off with no key set (M4 brief)"
     )
 
 

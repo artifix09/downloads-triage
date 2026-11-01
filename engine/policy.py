@@ -49,7 +49,14 @@ class Policy:
 
     # G11 and docs/02: the local model is the default and a paid key is the
     # only switch. Nothing leaves the PC while this is false.
+    #
+    # Two fields rather than one, because the M4 brief says the switch "is off
+    # with no key set". A flag on its own could be turned on by a bad default,
+    # a stale settings file or a typo in a test, and would then be a switch
+    # that opens with nothing behind it. `cloud_allowed` is the only thing that
+    # reads the pair, so there is one answer to "may anything leave?".
     cloud_model_enabled: bool = False
+    cloud_api_key: str = ""
 
     # G3.
     tool_calls: int = 40
@@ -72,6 +79,15 @@ class Policy:
 
 
 DEFAULT = Policy()
+
+
+def cloud_allowed(current):
+    """May anything leave this machine at all? (M4 brief, G11.)
+
+    The switch and the key together, never either alone. One function so that
+    no caller can answer the question halfway.
+    """
+    return bool(current.cloud_model_enabled and current.cloud_api_key)
 
 
 def changed(current, **changes):

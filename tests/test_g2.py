@@ -114,3 +114,42 @@ def test_a_refused_tool_is_journaled_under_g2(run):
     assert entries[0]["event"] == g2.TOOL_REFUSED
     assert entries[0]["input"] == "run_command"
     assert "run_command" in entries[0]["output"]
+
+
+# From the M4 brief, written against its wording rather than docs/03's.
+#
+# "G2 tool allowlist: only the four tools. An unknown tool, or an executor
+# operation named as a tool, is refused."
+#
+# These tests were added when the brief arrived, on top of the ones above,
+# which were written from docs/03 before it. The brief's sentence names a case
+# docs/03 only implies: an executor operation asked for by name.
+
+
+def test_only_the_four_tools(run):
+    """The brief's first clause: the allowlist is a closed list of four."""
+    assert len(g2.ALLOWED_TOOLS) == 4
+
+    for tool in g2.ALLOWED_TOOLS:
+        assert g2.require(run, "run-g2", tool) is None
+
+
+@pytest.mark.parametrize("operation", ["move", "rename", "quarantine", "restore"])
+def test_an_executor_operation_named_as_a_tool_is_refused(run, operation):
+    """The brief's second clause. These four are what the executor does, and
+    the point of the executor being a separate process with no model in it is
+    that asking for one of them is not a thing the agent can do."""
+    with pytest.raises(g2.ToolNotAllowed):
+        g2.require(run, "run-g2", operation)
+
+    entry = journal.entries(run, "run-g2")[-1]
+    assert entry["rule_or_guard_id"] == g2.GUARD_ID
+    assert entry["input"] == operation
+
+
+def test_an_unknown_tool_is_refused_with_the_guard_id_journaled(run):
+    """The brief's acceptance check: refused, with the right guard id."""
+    with pytest.raises(g2.ToolNotAllowed):
+        g2.require(run, "run-g2", "summon_shell")
+
+    assert journal.entries(run, "run-g2")[-1]["rule_or_guard_id"] == "G2"

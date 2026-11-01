@@ -278,3 +278,67 @@ def test_the_summary_says_what_the_run_spent(meter):
     assert summary["tokens"] == 12
     assert summary["round"] == 1
     assert "40" in str(summary["limits"]["tool_calls"])
+
+
+# From the M4 brief, written against its wording rather than docs/03's.
+#
+# "G3 budgets: 40 model tool calls in the classify node, 10 minutes, and a
+# token budget taken from the model's reported usage. Hitting any budget stops
+# the run."
+#
+# The brief adds two things docs/03 leaves implicit: the tokens come from what
+# the model reports rather than from our own count, and hitting any budget
+# stops the run rather than just refusing the call.
+
+
+def test_the_forty_are_the_models_calls_in_the_classify_node(meter):
+    """D11 again, in the brief's words: the scan in node 1 is harness code and
+    never reaches the meter, so a run that scanned 500 files has spent none of
+    its forty."""
+    assert meter.calls == 0
+    assert meter.check("scan_folder") is None
+
+
+def test_the_token_budget_is_charged_from_reported_usage(meter):
+    """`add_tokens` is called with what the model said it used. The gateway is
+    its only caller, so there is one place where a number from outside the
+    harness becomes a budget."""
+    meter.add_tokens(1_200)
+    meter.add_tokens(800)
+
+    assert meter.tokens == 2_000
+    assert meter.summary()["tokens"] == 2_000
+
+
+def test_a_missing_usage_figure_charges_nothing_rather_than_failing(meter):
+    """A reply with no usage block is a model that did not say. It must not
+    take the run down, and it must not silently refill the budget."""
+    meter.add_tokens(None)
+    assert meter.tokens == 0
+
+
+@pytest.mark.parametrize(
+    "spend",
+    [
+        pytest.param(lambda m: [m.open_call("read_rules") for _ in range(41)], id="calls"),
+        pytest.param(lambda m: m.add_tokens(policy.DEFAULT.tokens) or m.open_call("read_rules"), id="tokens"),
+        pytest.param(lambda m: [m.open_call("peek_file", files=10) for _ in range(7)], id="peeks"),
+        pytest.param(lambda m: [m.open_call("propose_plan") for _ in range(3)], id="proposals"),
+        pytest.param(lambda m: [m.next_round() for _ in range(3)], id="rounds"),
+    ],
+)
+def test_hitting_any_budget_raises_the_one_exception_that_stops_the_run(meter, spend):
+    """"Hitting any budget stops the run": one exception type, so the loop has
+    one thing to catch and cannot stop for four budgets and miss the fifth."""
+    with pytest.raises(g3.BudgetExceeded) as refused:
+        spend(meter)
+
+    assert refused.value.reason in g3.REASONS
+
+
+def test_the_time_budget_stops_the_run_too(meter, clock):
+    clock.advance(10 * 60)
+
+    with pytest.raises(g3.BudgetExceeded) as refused:
+        meter.open_call("read_rules")
+    assert refused.value.reason in g3.REASONS

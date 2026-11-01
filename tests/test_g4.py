@@ -298,3 +298,57 @@ def test_the_eval_side_reads_the_engines_vocabulary():
     from evals import plan as plan_module
 
     assert plan_module.ACTIONS is g4.ACTIONS
+
+
+# From the M4 brief, written against its wording rather than docs/03's.
+#
+# "G4 plan schema: allowed actions and categories, a scan id from this run,
+# and a reason and rule id on every line. Rename lines are refused while
+# rename_enabled is false (D12). There is no delete action in the schema at
+# all. This is the single copy (D14)."
+#
+# Two of those sentences say more than docs/03 does. "There is no delete
+# action in the schema at all" is a statement about the vocabulary, not about
+# a refusal, and "a scan id from this run" is stricter than "a file id".
+
+
+def test_there_is_no_delete_action_in_the_schema_at_all():
+    """Not refused by a rule: absent. The schema has no spelling for it."""
+    for spelling in ("delete", "remove", "erase", "trash", "recycle", "destroy"):
+        assert spelling not in g4.ACTIONS, spelling
+
+
+def test_the_five_actions_are_the_whole_vocabulary():
+    assert len(g4.ACTIONS) == 5
+    assert set(g4.ACTIONS) == {"keep", "move", "rename", "move and rename", "quarantine"}
+
+
+def test_a_file_id_must_be_a_scan_id_from_this_run():
+    """The brief says "a scan id from this run". An id from another run is a
+    real scan id and still wrong: the flags, the hashes and the names it would
+    be checked against belong to a different scan."""
+    this_run = {"scan-0001", "scan-0002"}
+
+    assert g4.problems(line(file_id="scan-0001"), known_file_ids=this_run) == ()
+    assert g4.problems(line(file_id="scan-0003"), known_file_ids=this_run) != ()
+
+
+def test_a_rename_line_is_refused_while_the_flag_is_false(run):
+    """D12 in the brief's words, with the refusal journaled under G4."""
+    refusals = g4.check([line(action="rename", new_name="tidier.pdf")])
+    g4.record(run, "run-g4", refusals)
+
+    assert g4.RENAME_DISABLED_REASON in refusals[0].problems
+    entry = journal.entries(run, "run-g4")[-1]
+    assert entry["rule_or_guard_id"] == "G4"
+    assert "rename disabled" in entry["output"]
+
+
+def test_this_is_the_single_copy():
+    """D14. The eval side has no validator of its own, and what it re-exports
+    is this module's own tuple rather than a copy of it."""
+    from evals import plan as plan_module
+
+    assert not hasattr(plan_module, "validate_line")
+    assert plan_module.ACTIONS is g4.ACTIONS
+    assert plan_module.CATEGORIES is g4.CATEGORIES

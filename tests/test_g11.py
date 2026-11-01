@@ -77,7 +77,13 @@ def test_a_host_that_only_starts_like_localhost_is_refused():
 
 
 def test_a_remote_destination_is_allowed_once_the_owner_turns_it_on():
-    paid = policy.changed(policy.DEFAULT, cloud_model_enabled=True)
+    """The switch is the flag and the key together: the M4 brief says it "is
+    off with no key set". The pre-brief version of this test set the flag
+    alone, which the brief turned into a refusal; see the section at the foot
+    of this file."""
+    paid = policy.changed(
+        policy.DEFAULT, cloud_model_enabled=True, cloud_api_key="sk-test"
+    )
     assert g11.check_destination("https://api.example.com/v1", policy_=paid) is None
 
 
@@ -231,3 +237,51 @@ def test_the_refusal_does_not_quote_the_payload(run):
 
     entry = journal.entries(run, "run-g11")[0]
     assert "SECRET" not in (entry["output"] or "")
+
+
+# From the M4 brief, written against its wording rather than docs/03's.
+#
+# "G11 data leaving the PC: the model gateway accepts only a localhost
+# endpoint by default. Any other endpoint is refused unless the cloud switch
+# is on, and it is off with no key set. Only previews are ever sent."
+#
+# "Off with no key set" is the brief's addition, and it changed the guard: the
+# switch is now a flag and a key together (engine/policy.py::cloud_allowed),
+# because a flag alone could be turned on by a stale settings file.
+
+
+def test_only_a_localhost_endpoint_is_accepted_by_default():
+    assert g11.check_destination("http://127.0.0.1:11434") is None
+    assert g11.check_destination("https://api.example.com/v1") is not None
+
+
+def test_the_switch_is_off_with_no_key_set():
+    flagged = policy.changed(policy.DEFAULT, cloud_model_enabled=True)
+    reason = g11.check_destination("https://api.example.com/v1", policy_=flagged)
+
+    assert reason is not None, "a flag with no key behind it opens nothing"
+
+
+def test_a_key_with_the_switch_off_opens_nothing_either():
+    keyed = policy.changed(policy.DEFAULT, cloud_api_key="sk-test")
+    assert g11.check_destination("https://api.example.com/v1", policy_=keyed) is not None
+
+
+def test_the_owner_turning_it_on_properly_opens_it():
+    paid = policy.changed(
+        policy.DEFAULT, cloud_model_enabled=True, cloud_api_key="sk-test"
+    )
+    assert g11.check_destination("https://api.example.com/v1", policy_=paid) is None
+
+
+def test_only_previews_are_ever_sent():
+    """The brief's last clause, read as: what may go is metadata and capped
+    preview text, and never the file itself."""
+    assert g11.check_payload(payload()) == ()
+    assert g11.check_payload(payload(attachment=b"%PDF-1.7")) != ()
+    assert (
+        g11.check_payload(
+            payload(previews=[{"file_id": "scan-0001", "preview": "x" * 2_001}])
+        )
+        != ()
+    )

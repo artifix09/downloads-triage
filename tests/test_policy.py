@@ -73,3 +73,30 @@ def test_a_changed_policy_keeps_the_other_numbers():
     assert relaxed.rename_enabled is True
     assert relaxed.tool_calls == policy.DEFAULT.tool_calls
     assert policy.DEFAULT.rename_enabled is False, "the default is not mutated"
+
+
+# From the M4 brief, G11: "the cloud switch ... is off with no key set".
+
+
+def test_the_cloud_switch_needs_a_key_as_well_as_a_flag():
+    assert policy.DEFAULT.cloud_api_key == ""
+    assert policy.cloud_allowed(policy.DEFAULT) is False
+
+
+def test_the_flag_alone_opens_nothing():
+    """A flag on its own could be turned on by a stale settings file or a typo
+    in a test. The brief says the switch is off with no key set."""
+    flagged = policy.changed(policy.DEFAULT, cloud_model_enabled=True)
+    assert policy.cloud_allowed(flagged) is False
+
+
+def test_the_key_alone_opens_nothing_either():
+    keyed = policy.changed(policy.DEFAULT, cloud_api_key="sk-test")
+    assert policy.cloud_allowed(keyed) is False
+
+
+def test_both_together_open_it():
+    paid = policy.changed(
+        policy.DEFAULT, cloud_model_enabled=True, cloud_api_key="sk-test"
+    )
+    assert policy.cloud_allowed(paid) is True
