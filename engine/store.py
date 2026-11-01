@@ -216,6 +216,31 @@ CREATE TABLE IF NOT EXISTS app_folders (
     PRIMARY KEY (root, relpath)
 );
 
+-- The long-term memory (docs/03, Memory): the person's own rules and keep
+-- list. Per root and not per run, because the point of them is to outlive the
+-- run that learned them. There is deliberately no match on file contents: a
+-- rule matches an extension or a word in a name, which is what makes "never
+-- learned from file contents" a shape rather than a promise.
+CREATE TABLE IF NOT EXISTS rules (
+    root       TEXT NOT NULL,
+    match_kind TEXT NOT NULL,
+    pattern    TEXT NOT NULL,
+    rule_id    TEXT NOT NULL,
+    category   TEXT NOT NULL,
+    subfolder  TEXT,
+    source     TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (root, match_kind, pattern)
+);
+
+CREATE TABLE IF NOT EXISTS keep_list (
+    root       TEXT NOT NULL,
+    match_kind TEXT NOT NULL,
+    pattern    TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (root, match_kind, pattern)
+);
+
 CREATE TABLE IF NOT EXISTS quarantine_entries (
     run_id           TEXT NOT NULL REFERENCES runs(run_id),
     original_path    TEXT NOT NULL,
@@ -555,6 +580,73 @@ def app_folder_relpaths(conn, root):
             "SELECT relpath FROM app_folders WHERE root = ?", (str(root),)
         )
     }
+
+
+# The long-term memory. `engine/memory.py` is what validates a rule; this is
+# only the two tables. `ON CONFLICT DO UPDATE` rather than a second row,
+# because a person who files .iso under Installers after once filing it under
+# Archives has changed their mind, not written a second rule.
+
+
+def save_rule_row(
+    conn,
+    root,
+    *,
+    match_kind,
+    pattern,
+    rule_id,
+    category,
+    subfolder=None,
+    source,
+    created_at=None,
+):
+    conn.execute(
+        "INSERT INTO rules"
+        " (root, match_kind, pattern, rule_id, category, subfolder, source,"
+        "  created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT (root, match_kind, pattern) DO UPDATE SET"
+        "  rule_id = excluded.rule_id,"
+        "  category = excluded.category,"
+        "  subfolder = excluded.subfolder,"
+        "  source = excluded.source",
+        (
+            str(root),
+            match_kind,
+            pattern,
+            rule_id,
+            category,
+            subfolder,
+            source,
+            created_at or now(),
+        ),
+    )
+    conn.commit()
+
+
+def rule_rows(conn, root):
+    return _many(
+        conn,
+        "SELECT * FROM rules WHERE root = ? ORDER BY match_kind, pattern",
+        (str(root),),
+    )
+
+
+def keep_row(conn, root, *, match_kind, pattern, created_at=None):
+    conn.execute(
+        "INSERT OR IGNORE INTO keep_list (root, match_kind, pattern, created_at)"
+        " VALUES (?, ?, ?, ?)",
+        (str(root), match_kind, pattern, created_at or now()),
+    )
+    conn.commit()
+
+
+def keep_rows(conn, root):
+    return _many(
+        conn,
+        "SELECT * FROM keep_list WHERE root = ? ORDER BY match_kind, pattern",
+        (str(root),),
+    )
 
 
 # Quarantine.
