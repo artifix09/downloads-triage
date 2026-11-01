@@ -1,0 +1,154 @@
+r"""G11, data leaving the PC: previews only, and by default nothing at all.
+
+docs/03: "Data leaving the PC: previews only. The local model is the default."
+docs/02 gives the switch: the cloud model is off, a paid key is the only way to
+turn it on, and only previews are sent even then.
+
+There is exactly one place in the product where anything could leave, which is
+the request the harness makes of a model. This guard stands there and checks
+three things.
+
+**The destination.** Anything that is not loopback is refused while
+`cloud_model_enabled` is false, which is the default, so out of the box nothing
+leaves the machine. The host is compared against a list, never matched as a
+prefix: `127.0.0.1.evil.com` starts like loopback and resolves wherever its
+owner likes.
+
+**Whole files.** Bytes never leave: the model plans from metadata and
+previews, and a payload carrying a thumbnail or a PDF is a bug worth stopping
+even on a local run. A preview longer than the cap the peek tool promised is
+not a preview any more, so the cap is enforced again here rather than trusted.
+
+**Absolute paths.** `C:\Users\<name>\Downloads` carries the person's name. The
+model is given opaque ids and root-relative paths, which is all it needs, so an
+absolute path in a payload means something upstream is wrong.
+
+**The checks read the harness's own fields and never the file's text.** A
+hostile file whose contents mention `C:\Windows\System32` must not be able to
+stop the run by tripping the path check: that would be file content changing
+control flow, which is the one thing G8 exists to prevent. So the path rule
+applies to the fields the harness fills in — ids, names, relative paths — and
+the preview fields are checked for their length and nothing else.
+"""
+
+from __future__ import annotations
+
+import re
+from urllib.parse import urlsplit
+
+from engine import journal, policy as policy_module
+
+GUARD_ID = "G11"
+
+SEND_REFUSED = "send_refused"
+
+# Loopback, spelled the three ways it is written. Compared whole.
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
+
+# The fields the harness fills in, which must stay relative, and the fields
+# the file fills in, which are data and are only ever length-checked.
+PATH_FIELDS = ("name", "source_relpath", "target_relpath", "path", "relpath")
+PREVIEW_FIELDS = ("preview", "text", "ocr_text", "caption")
+
+# A drive letter, a UNC share or a leading slash.
+ABSOLUTE = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|//|/)")
+
+
+class DataWouldLeave(Exception):
+    """The request may not be sent. Nothing has left the machine."""
+
+
+def _host_of(destination):
+    parsed = urlsplit(str(destination))
+    return (parsed.hostname or parsed.path or "").strip().lower()
+
+
+def check_destination(destination, *, policy_=None):
+    """A refusal reason for this destination, or None."""
+    policy_ = policy_ or policy_module.DEFAULT
+
+    host = _host_of(destination)
+    if host in LOCAL_HOSTS:
+        return None
+    if policy_.cloud_model_enabled:
+        return None
+
+    return (
+        f"{GUARD_ID}: {host or destination!r} is not this machine, and the cloud"
+        " model is off; the local model is the default (docs/02)"
+    )
+
+
+def _walk(payload, path=()):
+    """Every (field name, value) pair in the payload, however deeply nested."""
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            yield from _walk(value, path + (str(key),))
+    elif isinstance(payload, (list, tuple)):
+        for item in payload:
+            yield from _walk(item, path)
+    else:
+        yield path, payload
+
+
+def check_payload(payload, *, policy_=None):
+    """Everything in this payload that may not leave. Empty means it may go."""
+    policy_ = policy_ or policy_module.DEFAULT
+
+    found = []
+
+    for path, value in _walk(payload):
+        field = path[-1] if path else ""
+
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            found.append(
+                f"{'.'.join(path)} carries raw bytes; whole files never leave"
+                " the PC, previews only"
+            )
+            continue
+
+        if not isinstance(value, str):
+            continue
+
+        if field in PREVIEW_FIELDS:
+            if len(value) > policy_.peek_chars:
+                found.append(
+                    f"{'.'.join(path)} is a preview of {len(value)} characters,"
+                    f" over the {policy_.peek_chars} the peek tool promised"
+                )
+            continue
+
+        if field in PATH_FIELDS and ABSOLUTE.match(value):
+            found.append(
+                f"{'.'.join(path)} is an absolute path; the model is given"
+                " root-relative paths and opaque ids"
+            )
+
+    return tuple(found)
+
+
+def require(conn, run_id, destination, payload, *, policy_=None):
+    """Let a request go, or journal the refusal and raise.
+
+    The journal line names the destination and the fields at fault, never a
+    value: a refusal that quoted the payload would put the payload somewhere
+    new, which is the opposite of the point.
+    """
+    reason = check_destination(destination, policy_=policy_)
+    problems = () if reason else check_payload(payload, policy_=policy_)
+
+    if reason is None and not problems:
+        return None
+
+    output = reason or f"{GUARD_ID}: " + "; ".join(problems)
+
+    journal.append(
+        conn,
+        run_id,
+        actor="guard",
+        event=SEND_REFUSED,
+        rule_or_guard_id=GUARD_ID,
+        input_=_host_of(destination),
+        output_=output,
+    )
+    raise DataWouldLeave(output)
