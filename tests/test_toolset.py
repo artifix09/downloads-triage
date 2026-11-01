@@ -606,17 +606,22 @@ def test_every_handler_is_callable():
         assert callable(handler), name
 
 
-# G1 on the other place a tool resolves an id to a path: the target.
+# The target a line would create, and who refuses it (D28).
 
 
-def test_a_target_g1_would_refuse_is_refused_at_proposal(conn, root):
-    """The brief: G1 on every id a tool resolves to a path. propose_plan turns
-    a category into a target path, so it is the second such place.
+def test_a_target_g1_would_refuse_is_still_proposed_for_a_person(conn, root):
+    """propose_plan does not run G1 on the target, and that is deliberate.
+
+    A file whose target G1 refuses is exactly the file that has to reach a
+    person: the planner routes it to Needs your look for that reason, and
+    refusing the plan over it would mean the person saw nothing at all. The
+    executor checks the target before it writes, skips what it cannot make and
+    journals it (M2, G1), which is where that refusal belongs.
 
     The name here fits in the root and does not fit one category deeper, which
-    is the fixture's 180-character case in miniature (D17). The executor would
-    refuse the move as well, but a person should never be shown a plan with a
-    line in it that could not be carried out.
+    is the fixture's long-name case in miniature (D17). M4 briefly refused such
+    a line at proposal time; CI on Linux, where the fixture's six reserved
+    device names really exist, refused the whole plan over them and said so.
     """
     from engine import paths
 
@@ -631,33 +636,16 @@ def test_a_target_g1_would_refuse_is_refused_at_proposal(conn, root):
 
     result = toolset.propose_plan(session, [line(scan_id)])
 
-    assert "plan_id" not in result
-    assert result["refused"][0]["guard_id"] == paths.GUARD_ID
-    assert "path-too-long" in result["refused"][0]["problems"][0]
-    assert store.plan_lines(conn, PLAN) == []
+    assert result["plan_id"] == PLAN, "the person is shown the file"
+    stored = store.plan_lines(conn, PLAN)[0]
+    assert stored["file_id"] == scan_id
 
-
-def test_the_target_refusal_is_journaled_under_g1(conn, root):
-    from engine import paths
-
-    room = paths.MAX_TARGET_PATH - len(str(Path(root).resolve())) - 1
-    if room < 40:
-        pytest.skip("this temp root is too deep to size the case against")
-
-    name = ("x" * (room - 4)) + ".txt"
-    write(root, name)
-    session = opened(conn, root)
-
-    toolset.propose_plan(session, [line(ids_by_name(session)[name])])
-
-    entries = [
-        entry
-        for entry in journal.entries(conn, RUN)
-        if entry["event"] == toolset.PLAN_TARGET_REFUSED
-    ]
-    assert entries
-    assert entries[0]["rule_or_guard_id"] == paths.GUARD_ID
-    assert entries[0]["actor"] == "guard"
+    # And the target really is one G1 would refuse, so this test is about
+    # something: the executor is what will turn it down.
+    assert (
+        paths.check_target(root, Path(root) / stored["target_relpath"])
+        == paths.PATH_TOO_LONG
+    )
 
 
 def test_a_keep_line_has_no_target_to_refuse(conn, root):

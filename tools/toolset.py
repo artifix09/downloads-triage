@@ -38,6 +38,16 @@ approved. That ordering is the architect's, and the reason is that a plan which
 would have quarantined somebody's CNIC should be on the record rather than
 quietly absent.
 
+It does **not** run G1 on the target a line would create, and that is a
+decision rather than an omission (D28). A file whose target G1 refuses — a
+reserved device name, a path too long one category deeper — is exactly the file
+that has to reach a person, and the planner routes it to Needs your look for
+that reason. Refusing the plan over it would mean the person saw nothing at
+all. The executor checks every target before it writes (M2, G1), skips the ones
+it cannot make and journals them, which is where that refusal belongs. M4 tried
+it the other way round for one commit; CI on Linux, where the fixture's six
+reserved names really exist, refused the whole plan and said so.
+
 The harness fills in every field the model is not allowed to choose: the source
 path, the target path, the expected hash and the expected size all come from
 the scan row. A hash the model supplied would be a hash it could choose, and
@@ -75,11 +85,6 @@ SCAN_FIELDS = (
 # The journal event for a preview G1 turned down. Its own name, because a
 # refused preview and a refused plan line are different facts about a run.
 PEEK_REFUSED = "peek_refused"
-
-# The journal event for a plan line whose target G1 would refuse: a path that
-# could not be created, found before the person is shown the plan rather than
-# when the executor comes to carry it out.
-PLAN_TARGET_REFUSED = "plan_target_refused"
 
 
 def scan_folder(session, page=1):
@@ -254,48 +259,10 @@ def propose_plan(session, lines):
             ]
         }
 
-    # G1 on the other place a tool turns an id into a path: the target this
-    # line would create. The executor checks it too, before every move (M2),
-    # but catching it here means a person is never shown a plan with a line in
-    # it that could not be carried out. The fixture's 180-character name is
-    # the case that matters: it is filable, and one category deeper it would
-    # not be.
     # Each line is built once, here, and the same object is both checked and
     # stored: a guard that judged one value and a store that wrote another
     # would be the most embarrassing kind of gap.
     prepared = [_stored_line(session, line, known[line["file_id"]]) for line in lines]
-
-    unfilable = []
-    for line_no, row in enumerate(prepared, start=1):
-        target = row["target_relpath"]
-        if target is None:
-            continue
-        reason = paths.check_target(session.root, Path(session.root) / target)
-        if reason is not None:
-            unfilable.append((line_no, row["file_id"], paths.refusal(reason, target)))
-
-    if unfilable:
-        for line_no, file_id, refusal in unfilable:
-            journal.append(
-                session.conn,
-                session.run_id,
-                actor="guard",
-                event=PLAN_TARGET_REFUSED,
-                rule_or_guard_id=paths.GUARD_ID,
-                input_=file_id,
-                output_=f"line {line_no}: {refusal}",
-            )
-        return {
-            "refused": [
-                {
-                    "line_no": line_no,
-                    "file_id": file_id,
-                    "guard_id": paths.GUARD_ID,
-                    "problems": [refusal],
-                }
-                for line_no, file_id, refusal in unfilable
-            ]
-        }
 
     plan_id = _plan_id_for(session)
     store.create_plan(
