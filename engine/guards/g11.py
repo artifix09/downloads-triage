@@ -130,6 +130,65 @@ def check_payload(payload, *, policy_=None):
     return tuple(found)
 
 
+def check_outbound(messages, *, policy_=None):
+    r"""Everything in a model payload that may not be sent.
+
+    A transcript is not a tool result, so it is judged differently. Two rules:
+    no raw bytes anywhere, and nothing larger than the token budget could ever
+    pay for (`policy.outbound_chars`).
+
+    It deliberately does not read the content for paths. A labelled preview may
+    contain `C:\Users\someone` because a hostile file said so, and refusing the
+    payload for that would let the file stop the run, which is what G8 exists
+    to prevent. That a file's contents reach a transcript only through the
+    capped preview path is kept by `peek_file` and G3, upstream of here.
+    """
+    policy_ = policy_ or policy_module.DEFAULT
+
+    found = []
+    size = 0
+
+    for path, value in _walk(messages):
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            found.append(
+                f"{'.'.join(path) or 'the payload'} carries raw bytes; whole"
+                " files never leave the PC, previews only"
+            )
+            continue
+        if isinstance(value, str):
+            size += len(value)
+
+    if size > policy_.outbound_chars:
+        found.append(
+            f"the payload is {size} characters, over the"
+            f" {policy_.outbound_chars} the token budget could pay for"
+        )
+
+    return tuple(found)
+
+
+def require_outbound(conn, run_id, destination, messages, *, policy_=None):
+    """Let a model request go, or journal the refusal and raise."""
+    reason = check_destination(destination, policy_=policy_)
+    problems = () if reason else check_outbound(messages, policy_=policy_)
+
+    if reason is None and not problems:
+        return None
+
+    output = reason or f"{GUARD_ID}: " + "; ".join(problems)
+
+    journal.append(
+        conn,
+        run_id,
+        actor="guard",
+        event=SEND_REFUSED,
+        rule_or_guard_id=GUARD_ID,
+        input_=_host_of(destination),
+        output_=output,
+    )
+    raise DataWouldLeave(output)
+
+
 def require(conn, run_id, destination, payload, *, policy_=None):
     """Let a request go, or journal the refusal and raise.
 

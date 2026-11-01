@@ -73,6 +73,13 @@ class Policy:
     # docs/03, control flow: the edit and replan loop runs at most 3 rounds.
     rounds: int = 3
 
+    # The largest payload that may be put to a model at all, in characters.
+    # Tied to the token budget rather than invented: four characters to a token
+    # is the usual rough rate, so a transcript bigger than this could never be
+    # paid for out of `tokens`, and is therefore a bug rather than a
+    # conversation. G11 refuses one.
+    outbound_chars: int = 100_000 * 4
+
     # Not ours: see the module docstring.
     scan_page_size: int = scan.SCAN_PAGE_SIZE
     scan_cap: int = scan.SCAN_CAP
