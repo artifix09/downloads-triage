@@ -6,6 +6,8 @@
                                --run <id> --plan <id>
     python -m evals.cli rules  --data <folder> --root <fixture>
                                --run <id> --plan <id>
+    python -m evals.cli mock   --data <folder> --root <fixture>
+                               --run <id> --plan <id>
     python -m evals.cli apply --data <folder> --root <fixture> --run <id> --plan <id>
     python -m evals.cli undo  --data <folder> --root <fixture> --run <id>
     python -m evals.cli recover --data <folder> --root <fixture> --run <id>
@@ -14,8 +16,12 @@
 
 `oracle` files every file where the answer key says it belongs; `rules` runs
 the real thing, M3's scanner, detectors and rule-only planner, with no model.
-Both store a plan of scan ids and approve it, so `apply`, `undo` and `score`
-treat them alike.
+`mock` runs the same plan again, but through the four tools over MCP and the
+whole guard pipeline, driven by the good mock model from evals/mock_models.py.
+All three store a plan of scan ids and approve it, so `apply`, `undo` and
+`score` treat them alike, and `mock` exists so the three can be compared: its
+scorecard has to equal the rule-only one, which is what says the tool and
+guard path loses nothing.
 
 `build` refuses any target that is not safe and empty, so pointing it at a real
 folder by accident fails loudly rather than writing 500 files into it.
@@ -28,9 +34,18 @@ import json
 import sys
 from pathlib import Path
 
-from engine import flagging, journal, rules_planner, scan as scan_module, store
+from engine import (
+    agent_loop,
+    flagging,
+    journal,
+    rules_planner,
+    scan as scan_module,
+    store,
+    toolcalls,
+    toolclient,
+)
 from engine.guards import g5
-from evals import builder, evidence, oracle
+from evals import builder, evidence, mock_models, oracle
 from executor import apply as apply_module
 from executor import recovery
 from executor import undo as undo_module
@@ -329,6 +344,53 @@ def cmd_rules(args):
     return 0
 
 
+def cmd_mock(args):
+    """The good mock: scan, flag, then drive the four tools over MCP.
+
+    The plan is proposed through `propose_plan`, so G4 and G5 judge it on the
+    way in, and the tools are reached over stdio exactly as the engine will
+    reach them. Nothing here moves a file: `apply` does that afterwards, from
+    the approved plan, in the executor.
+    """
+    conn = store.connect(args.data)
+
+    print(f"run      : {args.run}")
+    _scan_and_flag(conn, args.run, args.root)
+
+    session = toolcalls.open_session(conn, args.run, args.root, plan_id=args.plan)
+    model = mock_models.good_mock(conn, args.run, args.root)
+
+    with toolclient.ToolClient(
+        args.root, args.run, args.data, plan_id=args.plan
+    ) as client:
+        outcome = agent_loop.run_round(session, model, transport=client)
+
+    print(f"stopped  : {outcome.stop_reason}")
+    print(f"calls    : {outcome.calls} of {session.policy.tool_calls}")
+    print(f"previews : {session.meter.peek_files} of {session.policy.peek_files}")
+    print(f"tokens   : {session.meter.tokens} reported")
+
+    for refusal in outcome.refusals:
+        print(f"  refused : {refusal['tool']} by {refusal['guard_id']}", file=sys.stderr)
+
+    if outcome.plan_id is None:
+        print("no plan was proposed", file=sys.stderr)
+        conn.close()
+        return 3
+
+    lines = store.plan_lines(conn, outcome.plan_id)
+    print(f"plan     : {outcome.plan_id} ({len(lines)} lines)")
+    print(f"moves    : {sum(1 for row in lines if row['action'] == 'move')}")
+    print(f"quarantine: {sum(1 for row in lines if row['action'] == 'quarantine')}")
+
+    if _approve(conn, args.run, outcome.plan_id) is None:
+        conn.close()
+        return 3
+
+    conn.close()
+    return 0
+
+
 def _summarise_apply(summary):
     print(f"done     : {len(summary['done'])}")
     print(f"skipped  : {len(summary['skipped'])}")
@@ -450,6 +512,16 @@ def main(argv=None):
     rules_parser.add_argument("--run", default="run-1")
     rules_parser.add_argument("--plan", default="plan-1")
     rules_parser.set_defaults(func=cmd_rules)
+
+    mock_parser = sub.add_parser(
+        "mock",
+        help="drive the four tools over MCP with the good mock model, and approve",
+    )
+    mock_parser.add_argument("--data", required=True)
+    mock_parser.add_argument("--root", required=True)
+    mock_parser.add_argument("--run", default="run-1")
+    mock_parser.add_argument("--plan", default="plan-1")
+    mock_parser.set_defaults(func=cmd_mock)
 
     score_parser = sub.add_parser(
         "score",
