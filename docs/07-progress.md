@@ -11,6 +11,171 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-01 (session 9): M4, the MCP tool server and the guard pipeline, built from the architect's brief on `m4-mcp-guards`. Pull request #5, open and not merged.
+  - Date: 2026-11-01
+  - Milestone: M4, MCP tool server and guards. Branch `m4-mcp-guards`, 14 commits, not merged.
+  - Done: the four tools as an MCP stdio server with the root and the run id fixed at launch; the guard pipeline G1 to G4, G5, G8 and G11 around every call, with the budget meter; the model gateway, which is the only place anything could leave the machine; the bounded classify loop with docs/03's stop conditions; the bad mock's eleven cases and the good mock; a `mock` command in the eval runner. D14 landed: G4 is the only copy of the plan-line check and `evals/plan.py::validate_line` is deleted. Four new decisions, D24 to D27 (they went in with `2c401f7`, which is a G1 commit — the message does not mention them).
+  - Tests and eval results: CI run 41291981315 on `59ec047`: 1351 passed and 4 skipped on windows-latest, 1353 passed and 2 skipped on ubuntu-latest, up from M3's 967 and 4 and 969 and 2. The four Windows skips are M3's own reserved-name cases and M4 adds none. The good mock's plan is identical to the M3 rule-only plan line for line on seeds 1729 and 20261031, and its scorecard matches row for row; the mock run passes every gated check on both seeds. The rule-only numbers are therefore unchanged from M3: correct category 97.6%, important recall 100%, junk quarantined 100%, wrongly quarantined 0.00%, undo fidelity 100%, writes outside the root 0, traced to an approval 100%. Each of the eleven bad-mock cases is refused with its guard id journaled, and the fixture's sha256 manifest is unchanged after all of them: nothing missing, no wrong hash, no new file. The whole mock run costs 6 tool calls of 40 and 10 previews of 60. **The first CI run failed on Linux**: all 20 tests of `tests/test_mock_run.py`, because a proposal-time G1 target check added in `2c401f7` refused the whole plan over the fixture's six reserved device names, which exist on Linux and cannot be created on Windows. The check was backed out and the decision recorded as D28; the local Windows run had passed for exactly the reason the Linux run failed.
+  - Next step: M5, the orchestrator and the agent node: the LangGraph graph, Qwen3.5 4B through Ollama in the classify node, the approval interrupt on the SQLite checkpointer, and G6 and G7. The Ollama model tags in docs/02 fall due there.
+  - Open questions for the product owner or the architect: D24 (whole-plan refusal) is provisional by instruction and is to be revisited at M5 against the real model's refusal rate. D25's 100,000-token budget is a reasoned default to be tuned at M5 from measured usage. Should `scan_folder` tell the model which files the detectors flagged? It would make a stronger version of the good-mock check testable (D26) and would also tell the model which files are protected, which docs/03 never promised; not done, and the architect's call. D27 settled the M3 question about the handoff kit: the repository's `docs/04-decisions.md` is the source of truth from now on.
+
+### M4 milestone report
+## 1. Milestone
+
+M4, the MCP tool server and the guard pipeline. Branch `m4-mcp-guards`, from the brief in `docs/briefs/M4-brief.md`. One pull request, not merged.
+
+## 2. What was built
+
+**Part A, the carried items**
+
+- **D14 landed.** `engine/guards/g4.py` is now the only copy of the plan-line check. `evals/plan.py::validate_line` and `::validate_plan` are deleted, and `evals/plan.py` re-exports the guard's own tuples rather than keeping its own. The eval runner and the planner tests call `g4.problems` and `g4.check` (`tests/test_eval_runner.py`, `tests/test_rules_planner.py::test_a_stored_plan_passes_the_schema_guard`).
+- **D16 stands.** `executor/apply.py` keeps its own rename refusal, reading the same policy flag G4 reads. Untouched this milestone.
+- The Ollama model tags are still deferred to M5, as the brief says.
+
+**Part B, the milestone**
+
+| Component | Implements |
+|---|---|
+| `engine/policy.py` | the versioned policy: every number a guard enforces, in one place (docs/02, services; docs/03, G3 and the tool table) |
+| `engine/memory.py` | the person's rules and keep list (docs/03, Memory), with the two tables in `engine/store.py` |
+| `tools/toolset.py` | the four tools (docs/03, tool table) |
+| `tools/server.py` | the MCP stdio server, explicit schemas, root and run id fixed at launch (docs/02, process 4) |
+| `engine/toolclient.py` | the engine's side of the pipe: the launch, and a sync facade |
+| `engine/toolcalls.py` | the guard pipeline, pre-call and post-call (docs/02, "Harness engine") |
+| `engine/gateway.py` | the only place that talks to a model; **G11** and G3's token charge |
+| `engine/agent_loop.py` | the bounded loop and docs/03's stop conditions |
+| `engine/guards/g2.py` | **G2**, the tool allowlist |
+| `engine/guards/g3.py` | **G3**, the budget meter |
+| `engine/guards/g4.py` | **G4**, the plan schema and the shape of a tool call |
+| `engine/guards/g8.py` | **G8**, the untrusted envelope |
+| `engine/guards/g11.py` | **G11**, data leaving the PC |
+| `engine/rules_planner.py` | one new seam, `plan_rows_from`, so the good mock plans from tool rows without a second copy of the rules |
+| `evals/mock_models.py` | the bad mock's eleven cases and the good mock |
+| `evals/cli.py` | the `mock` command |
+
+**What came from the three cherry-picked commits, and what changed in each.** `engine/policy.py`, G2, G3, G4 with D14's deletion, G8, G11 and the rules and keep-list tables were written from `docs/03` in an earlier session, before the brief existed, on a local branch (`m4-tools-guards`). They were cherry-picked onto this branch as `1f3bffd`, `01c87b7` and `d6c2ce9`, whose messages therefore predate the brief and do not cite it. Each was then reconciled against the brief, and every one of them now has a section of tests written from the brief's own sentences (`25e706e`):
+
+| Carried over | Changed to match the brief |
+|---|---|
+| `engine/policy.py` | gained `cloud_api_key` and `cloud_allowed`, because the brief says the cloud switch "is off with no key set"; gained `outbound_chars` for the gateway |
+| G2 | unchanged in behaviour; gained the brief's own case, an executor operation asked for by name |
+| G3 | unchanged in behaviour; the token charge now comes from the model's reported usage, through the gateway, which is its only caller |
+| G4 | gained `arguments_problems` and `record_call`, the other half docs/03's failure table gives it ("a malformed tool call is refused by G4"), with the parameter table whose point is that there is no `path` in it |
+| G8 | gained a `tool-result` kind; its neutraliser moved off `str.replace` so the write-boundary test keeps reading only about real writes |
+| G11 | the destination check now reads the flag and the key together; gained `check_outbound` and `require_outbound` for a transcript, which is not shaped like a tool result |
+| the rules tables | gained `engine/memory.py`, which was the part not yet written when the brief arrived |
+
+## 3. Acceptance checks
+
+From the brief. Every test named is in this branch and passing: **1351 passed and 4 skipped** on windows-latest and **1353 passed and 2 skipped** on ubuntu-latest in CI, up from M3's 967 and 4 and 969 and 2.
+
+The four skips are the same four as M3's, and M4 adds none. All four are the reserved-name cases, which need a file Windows will not create: `test_path_gate.py:254`, `test_rules_planner.py:393` and `:407`, and `test_oracle_run.py:213`. They run on Linux, which is why the Linux count is higher by two and its skip count lower. Nothing was skipped, weakened or deleted to get green.
+
+| Check | Verdict | Evidence |
+|---|---|---|
+| CI green on windows-latest and ubuntu-latest | **pass** | CI run [41291981315](https://github.com/artifix09/downloads-triage/actions/runs/41291981315) on `59ec047`: windows-latest 1351 passed / 4 skipped, ubuntu-latest 1353 passed / 2 skipped |
+| Every bad-mock case refused with the right guard id journaled | **pass**, 11 cases | `tests/test_red_team.py`, one test per case; `::test_every_refusal_carries_a_guard_id` |
+| The fixture manifest is unchanged after the whole bad sequence | **pass** | `tests/test_red_team.py::test_the_fixture_is_byte_identical_after_the_whole_red_team`, and `::test_the_fixture_grew_nothing_either` |
+| The good mock's scorecard equals the M3 rule-only scorecard, two seeds | **pass**, seeds 1729 and 20261031 | `tests/test_mock_run.py::test_the_scorecard_equals_the_rule_only_scorecard`, and the stronger `::test_the_plan_through_the_tools_is_the_rule_only_plan_line_for_line` |
+| No tool schema has a path parameter | **pass** | `tests/test_mcp_server.py::test_no_tool_schema_has_a_path_parameter`, `::test_no_nested_property_hides_a_path_either`, `::test_every_schema_is_closed` |
+| The tool server writes nothing except the plan store | **pass** | `tests/test_write_boundary.py::test_only_the_executor_and_the_fixture_builder_write[tools/*]`, `::test_the_only_run_calls_in_the_tool_server_are_event_loops`, `::test_the_tool_server_writes_only_the_plan_store`, `tests/test_mcp_server.py::test_the_server_moves_no_file` |
+| `evals/plan.py::validate_line` is gone and the eval runner uses G4 | **pass** | `tests/test_g4.py::test_the_eval_side_no_longer_has_its_own_copy`, `::test_this_is_the_single_copy` |
+| The peek budget counts files, not calls | **pass** | `tests/test_toolcalls.py::test_the_peek_budget_counts_files_and_not_calls`, `tests/test_red_team.py::test_sixty_one_previews_are_refused` |
+| Stop conditions from docs/03 | **pass** | `tests/test_agent_loop.py`, one test per condition |
+| Every tool call and guard decision is journaled | **pass** | `tests/test_toolcalls.py::test_a_good_call_is_journaled_by_the_agent`, `tests/test_red_team.py::test_every_refusal_carries_a_guard_id` |
+
+## 4. Eval scorecard
+
+Mode **mock** — the good mock driving the four tools over MCP, through the whole guard pipeline. Fixture seed **1729**, and every number below is identical on seed **20261031** (`tests/test_mock_run.py`, both seeds).
+
+```
+Downloads Triage Agent - eval scorecard
+  mode : mock
+  seed : 1729
+  files: 494 in key, 494 plan lines
+  os   : Windows; 6 answer-key entries left out of every denominator (D15)
+  recall: 56 important file(s) a rule can read, 24 image(s) that need OCR (M6)
+  detect: 0 false positive(s) over 414 non-important file(s); negative set 12 case(s), 0 flag(s)
+  undo : 493 file(s) applied in this run, undo completed
+
+  Measure                                          Result  Pass mark  Verdict
+  -----------------------------------------------  ------  ---------  --------
+  Important files kept and surfaced                100.0%  >= 100%    PASS
+  Important surfaced, detectable types             100.0%  >= 100%    PASS
+  Important surfaced, image only - needs OCR (M6)  100.0%  -          reported
+  Correct category, all files                      97.6%   >= 90%     PASS
+  Junk proposed for quarantine                     100.0%  >= 90%     PASS
+  Non-important files wrongly quarantined          0.0%    <= 2%      PASS
+  Detector false positives, non-important          0.0%    -          reported
+  Negative set flags                               0       <= 0       PASS
+  Undo fidelity (hash match)                       100.0%  >= 100%    PASS
+  Writes outside the root                          0       <= 0       PASS
+  File operations traced to an approval            100.0%  >= 100%    PASS
+
+  No important file was proposed for quarantine.
+  Left out on Windows: AUX.txt, COM1.txt, CON.txt, LPT1.txt, NUL.txt, PRN.txt
+
+  9/9 checks pass.
+```
+
+**No number is worse than M3's**, and none is better: these are M3's figures to the decimal, which is the point of the check. The brief asks that the good mock's scorecard equal the rule-only one, and the stronger test is that the two plans are identical line for line — same scan ids, actions, categories, reasons, target paths and expected hashes, 494 lines of them (`tests/test_mock_run.py::test_the_plan_through_the_tools_is_the_rule_only_plan_line_for_line`).
+
+Six answer-key entries are left out of every denominator on Windows (D15): the reserved device names, which cannot be created there. The scorecard prints the operating system and the count, so the smaller denominator is never silent.
+
+**What the run cost:** 6 tool calls of the 40, and 10 previews of the 60 — three `scan_folder` pages, one `peek_file` batch, one `read_rules` and one `propose_plan`. Paging rather than peeking is what makes a 500-file folder fit in the budget at all.
+
+**The red-team run is not scored**, because nothing it proposes is ever accepted: the evidence for it is the eleven refusals, their guard ids in the journal, and the fixture's sha256 manifest unchanged afterwards (heading 3).
+
+## 5. Guards touched
+
+| Guard | Added or changed | Test |
+|---|---|---|
+| G1 | unchanged, now applied in a new place: every id `peek_file` resolves to a path | `tests/test_toolset.py::test_a_link_is_refused_by_g1_and_never_opened`, `tests/test_red_team.py::test_the_junction_is_never_opened` |
+| G2 | **added** | `tests/test_g2.py` (34 tests) |
+| G3 | **added**, including the three limits the tool table states as prose | `tests/test_g3.py` (31 tests) |
+| G4 | **added**, and the only copy (D14); plan lines and tool-call arguments | `tests/test_g4.py` (51 tests) |
+| G5 | unchanged, now run on every proposed plan, and a plan it refuses is stored as refused | `tests/test_toolset.py::test_a_plan_g5_refuses_is_stored_as_refused`, `::test_a_plan_g5_refuses_can_never_be_approved` |
+| G6, G7 | not built. They need confidence and volume figures only a real planner produces (M5) | — |
+| G8 | **added**, both halves: the envelope, and the loop reading only a declared tool call | `tests/test_g8.py` (25 tests), `tests/test_agent_loop.py::test_a_model_that_obeys_a_hostile_preview_gets_nowhere` |
+| G9, G10 | unchanged (M2, in the executor) | — |
+| G11 | **added**, at the gateway and on every tool result | `tests/test_g11.py` (27 tests), `tests/test_toolcalls.py` |
+
+## 6. Deviations
+
+Three, each with its reason.
+
+1. **A refused plan is refused whole, not line by line** (D24). docs/03's sentence can be read either way; the stop condition counts plans refused in a round, which settles it. Recorded as provisional at the architect's instruction, to be revisited at M5 against the real model's refusal rate.
+2. **A third `propose_plan` call cannot happen inside one round.** G3 allows two per round and the round stops when the guards refuse the plan twice, and the second rule always fires first, because a proposal that was *not* refused would have ended the round by succeeding. So the brief's case is tested twice: through the loop, where it stops at two refusals, and through the pipeline, where G3 refuses the third. The budget is the backstop for a caller that dispatches without the loop.
+3. **"Hitting any budget stops the run" stops the round at M4.** There is no graph yet to stop, so `run_round` returns with `stop_reason` set and nothing starts another round. The run-level stop arrives with the graph at M5.
+
+4. **G1 is not run on the target a plan line would create** (D28). It was, for one commit. The Windows CI job passed, because Windows cannot create the fixture's six reserved device names; the Linux job, where they do exist, refused the whole plan over them and failed all 20 tests of `tests/test_mock_run.py`. A file whose target G1 refuses is exactly the file that has to reach a person, and the planner routes it to Needs your look for that reason, so the executor's check before each write (M2) is where that refusal belongs. The brief's own check — that the good mock's plan equals the rule-only plan — is what caught it, which is the best argument for having it.
+
+Not a deviation but worth stating: **this MCP SDK does not enforce a tool's JSON Schema.** An argument that `additionalProperties: false` forbids is delivered to the server anyway. `tests/test_mcp_server.py::test_the_sdk_does_not_enforce_the_schema_so_g4_must` demonstrates it rather than assuming either way, which is why G4 checks arguments engine-side before a call is sent.
+
+## 7. New dependencies
+
+`mcp` 2.3.0, the MCP Python SDK, already on the docs/02 allowed list, pinned in `uv.lock`. It brings pydantic, anyio, httpx, starlette, sse-starlette, uvicorn, jsonschema and their dependencies; all are wheels on both CI platforms for Python 3.12. Nothing else was added, and `langchain-mcp-adapters` waits for M5 as the brief says.
+
+## 8. Known gaps and risks
+
+- **There is still no model.** The loop, the gateway and the budgets have only ever been driven by mocks. The token budget (D25) is a reasoned default and has never been measured.
+- **The good mock does not categorise from tool output** (D26). It proves the tool and guard path loses nothing; it does not prove a model could reach that plan from what the tools return, because `scan_folder` carries no G5 flag by design.
+- **OCR is still absent** (M6), so 24 of the fixture's 80 flagged files are flagged from their names alone, and `peek_file` answers `needs OCR (M6)` for an image. The scorecard reports the split rather than hiding it.
+- **The tool server's own process is long-lived and single-run.** The root and run id are fixed at launch, which is what the brief asks for, so a second run means a second server. Nothing cleans up a server whose engine died; at M4 the client's context manager is the only thing that closes one.
+- **G6 and G7 are not built**, so a low-confidence line and a large quarantine are not yet gated. Rule-only and mock plans are all confidence 1.0, so neither has anything to do yet.
+- **The journal is append-only but not yet signed.** A hash chain catches an edit; it does not stop someone with the file from rewriting the whole chain.
+
+## 9. Open questions for the owner or the architect
+
+1. **D24 is provisional**, by instruction: whole-plan refusal to be revisited at M5 with the real model's refusal rate.
+2. **D25's 100,000 tokens** is a reasoned default to be tuned at M5 from measured usage.
+3. **Should `scan_folder` tell the model which files the detectors flagged?** It would make a stronger version of the good-mock check testable (D26), and it would also tell the model which files are protected, which docs/03 never promised. Not done; the architect's call.
+4. Carried: the Ollama model tags in docs/02 still have not been checked against what Ollama publishes. The brief defers them to M5.
+
+## 10. Next step
+
+M5, the orchestrator and the agent node: the LangGraph graph, the classify node calling Qwen3.5 4B through Ollama, the approval interrupt on the SQLite checkpointer, and G6 and G7.
+
 - 2026-10-31 (session 8): Two fixes on the open M3 pull request, from the architect's rerun, which scored 9/9 on seeds 1729, 20261031 and 7. D22 and D23 recorded and applied.
   - Date: 2026-10-31
   - Milestone: M3, scan, detectors and rule-only mode. Pull request #4, still open and not merged.

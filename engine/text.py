@@ -143,6 +143,31 @@ def _from_pdf(path):
     return "\n".join(pages)
 
 
+def page_count(path, *, name=None, extension_type=None, sniffed_type=None):
+    """How many pages this file has, or None if the question does not apply.
+
+    docs/03 lists a page count among `peek_file`'s output, and a PDF is the one
+    type here that can answer it cheaply and honestly. A Word document has no
+    page count until something lays it out, and a text file has none at all, so
+    both answer None rather than a number somebody might rely on.
+
+    Like everything else in this module it never raises: a truncated or
+    encrypted PDF answers None.
+    """
+    reader = reader_type(
+        name if name is not None else Path(path).name, extension_type, sniffed_type
+    )
+    if reader not in PDF_TYPES:
+        return None
+
+    try:
+        from pypdf import PdfReader
+
+        return len(PdfReader(str(path)).pages)
+    except Exception:  # noqa: BLE001 - see the module docstring
+        return None
+
+
 def reader_type(name, extension_type=None, sniffed_type=None):
     """Which reader to use for this file, which is not always its extension.
 

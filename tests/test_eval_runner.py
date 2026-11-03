@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import pytest
 
+from engine import policy
+from engine.guards import g4
+
 from evals import plan as plan_module
 from evals.answer_key import answers_by_name, build_answer_key
 from evals.baseline import plan_everything_to_other
-from evals.plan import PlanLine, validate_line, validate_plan
+from evals.plan import PlanLine
 from evals.scorecard import EXECUTOR_MEASURES, NOT_MEASURED, render_scorecard, score_plan
 
 KEY = build_answer_key()
@@ -140,7 +143,12 @@ def test_quarantining_an_important_file_is_reported():
     assert victim in text
 
 
-# The plan schema from docs/03.
+# The plan schema from docs/03, through the engine's G4 and not a copy of it.
+#
+# D14: the eval runner imports the guard. These tests stayed when
+# `evals/plan.py::validate_line` was deleted at M4, because what they check is
+# that an eval-side line still passes the real gate; tests/test_g4.py is where
+# the guard's own behaviour is pinned down in full.
 
 
 def test_a_well_formed_line_has_no_problems():
@@ -152,7 +160,7 @@ def test_a_well_formed_line_has_no_problems():
         rule_id="rule.docs",
         confidence=0.9,
     )
-    assert validate_line(line) == []
+    assert g4.problems(line) == ()
 
 
 @pytest.mark.parametrize("action", ["rename", "move and rename"])
@@ -166,9 +174,11 @@ def test_renaming_is_refused_while_rename_is_disabled(action):
         rule_id="rule.rename",
         confidence=0.9,
     )
-    problems = validate_line(line, rename_enabled=False)
+    problems = g4.problems(line)
     assert plan_module.RENAME_DISABLED_REASON in problems
-    assert validate_line(line, rename_enabled=True) == []
+
+    allowed = policy.changed(policy.DEFAULT, rename_enabled=True)
+    assert g4.problems(line, policy_=allowed) == ()
 
 
 def test_the_schema_still_carries_the_rename_actions():
@@ -186,7 +196,7 @@ def test_a_line_without_a_reason_or_rule_id_is_refused():
         rule_id="",
         confidence=0.5,
     )
-    problems = validate_line(line)
+    problems = g4.problems(line)
     assert any("reason" in p for p in problems)
     assert any("rule id" in p for p in problems)
 
@@ -200,7 +210,7 @@ def test_an_unknown_action_or_category_is_refused():
         rule_id="x",
         confidence=0.5,
     )
-    problems = validate_line(line)
+    problems = g4.problems(line)
     assert any("action" in p for p in problems)
     assert any("category" in p for p in problems)
 
@@ -214,8 +224,8 @@ def test_confidence_outside_the_range_is_refused():
         rule_id="x",
         confidence=1.5,
     )
-    assert any("confidence" in p for p in validate_line(line))
+    assert any("confidence" in p for p in g4.problems(line))
 
 
 def test_the_baseline_plan_is_schema_valid():
-    assert validate_plan(plan_everything_to_other(KEY)) == {}
+    assert g4.check(plan_everything_to_other(KEY)) == ()

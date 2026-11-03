@@ -6,7 +6,10 @@ requires-python = "==3.12.*"
 # The engine's only runtime dependency so far. pypdf reads PDF text for the G5
 # detectors and, from M4, for peek_file. Pure Python, no native build, no
 # network. Approved by the owner 2026-10-30 (D21).
-dependencies = ["pypdf>=6.1.1"]
+dependencies = [
+    "mcp>=2.3.0",
+    "pypdf>=6.1.1",
+]
 
 [dependency-groups]
 # Eval-only. These generate the synthetic fixture files and are never imported

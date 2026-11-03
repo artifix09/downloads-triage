@@ -30,6 +30,26 @@ from pathlib import Path
 
 DB_NAME = "triage.sqlite"
 
+# A plan's life. It is proposed when `propose_plan` stores it, and refused if a
+# guard that reads the stored plan turns it down. G5 is such a guard: the rows
+# are written before it runs, so that a plan which would have quarantined a
+# flagged file is on the record as refused rather than quietly absent, and
+# `approve_plan` will not approve one (the M4 brief's change to the plan).
+PLAN_PROPOSED = "proposed"
+PLAN_REFUSED = "refused"
+
+PLAN_STATUSES = (PLAN_PROPOSED, PLAN_REFUSED)
+
+# Columns added after a milestone shipped. `CREATE TABLE IF NOT EXISTS` leaves
+# an existing table alone, so a store written by M3 would not grow the column
+# on its own; this is applied on every connect and does nothing once it has
+# run. A NOT NULL column needs a default, which these have.
+MIGRATIONS = (("plans", "status", f"TEXT NOT NULL DEFAULT '{PLAN_PROPOSED}'"),)
+
+
+class PlanRefused(Exception):
+    """A guard refused this plan. It can never be approved or applied."""
+
 # Every column of a plan line is covered by the approval digest. See the
 # module docstring for why the harness-resolved ones matter most.
 APPROVED_COLUMNS = (
@@ -103,7 +123,8 @@ CREATE TABLE IF NOT EXISTS plans (
     plan_id        TEXT PRIMARY KEY,
     run_id         TEXT NOT NULL REFERENCES runs(run_id),
     created_at     TEXT NOT NULL,
-    rename_enabled INTEGER NOT NULL DEFAULT 0
+    rename_enabled INTEGER NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL DEFAULT 'proposed'
 );
 
 CREATE TABLE IF NOT EXISTS plan_lines (
@@ -216,6 +237,31 @@ CREATE TABLE IF NOT EXISTS app_folders (
     PRIMARY KEY (root, relpath)
 );
 
+-- The long-term memory (docs/03, Memory): the person's own rules and keep
+-- list. Per root and not per run, because the point of them is to outlive the
+-- run that learned them. There is deliberately no match on file contents: a
+-- rule matches an extension or a word in a name, which is what makes "never
+-- learned from file contents" a shape rather than a promise.
+CREATE TABLE IF NOT EXISTS rules (
+    root       TEXT NOT NULL,
+    match_kind TEXT NOT NULL,
+    pattern    TEXT NOT NULL,
+    rule_id    TEXT NOT NULL,
+    category   TEXT NOT NULL,
+    subfolder  TEXT,
+    source     TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (root, match_kind, pattern)
+);
+
+CREATE TABLE IF NOT EXISTS keep_list (
+    root       TEXT NOT NULL,
+    match_kind TEXT NOT NULL,
+    pattern    TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (root, match_kind, pattern)
+);
+
 CREATE TABLE IF NOT EXISTS quarantine_entries (
     run_id           TEXT NOT NULL REFERENCES runs(run_id),
     original_path    TEXT NOT NULL,
@@ -247,8 +293,18 @@ def connect(data_dir):
     conn.execute("PRAGMA synchronous = FULL")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.commit()
     return conn
+
+
+def _migrate(conn):
+    """Add any column a later milestone introduced. See MIGRATIONS."""
+    for table, column, declaration in MIGRATIONS:
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+    conn.commit()
 
 
 def _one(conn, sql, parameters):
@@ -297,6 +353,28 @@ def create_plan(conn, plan_id, run_id, rename_enabled=False, created_at=None):
 
 def get_plan(conn, plan_id):
     return _one(conn, "SELECT * FROM plans WHERE plan_id = ?", (plan_id,))
+
+
+def plan_ids_for_run(conn, run_id):
+    """Every plan proposed in this run, oldest first."""
+    return [
+        row["plan_id"]
+        for row in conn.execute(
+            "SELECT plan_id FROM plans WHERE run_id = ? ORDER BY created_at, plan_id",
+            (run_id,),
+        )
+    ]
+
+
+def set_plan_status(conn, plan_id, status):
+    if status not in PLAN_STATUSES:
+        raise ValueError(
+            f"unknown plan status {status!r}; the store knows"
+            f" {', '.join(PLAN_STATUSES)}"
+        )
+
+    conn.execute("UPDATE plans SET status = ? WHERE plan_id = ?", (status, plan_id))
+    conn.commit()
 
 
 def add_plan_line(
@@ -359,6 +437,19 @@ def plan_lines_digest(conn, plan_id):
 
 
 def approve_plan(conn, approval_id, plan_id, approved_by, approved_at=None):
+    """Bind an approval to this plan's digest, unless a guard refused it.
+
+    The status check is the lock behind the refusal: a plan G5 turned down is
+    stored, so without this it would be approvable like any other, and the
+    executor only ever asks whether an approval exists.
+    """
+    plan = get_plan(conn, plan_id)
+    if plan is not None and plan["status"] == PLAN_REFUSED:
+        raise PlanRefused(
+            f"plan {plan_id!r} was refused by a guard and can never be approved;"
+            " the journal says which guard and why"
+        )
+
     digest = plan_lines_digest(conn, plan_id)
     conn.execute(
         "INSERT INTO approvals"
@@ -555,6 +646,73 @@ def app_folder_relpaths(conn, root):
             "SELECT relpath FROM app_folders WHERE root = ?", (str(root),)
         )
     }
+
+
+# The long-term memory. `engine/memory.py` is what validates a rule; this is
+# only the two tables. `ON CONFLICT DO UPDATE` rather than a second row,
+# because a person who files .iso under Installers after once filing it under
+# Archives has changed their mind, not written a second rule.
+
+
+def save_rule_row(
+    conn,
+    root,
+    *,
+    match_kind,
+    pattern,
+    rule_id,
+    category,
+    subfolder=None,
+    source,
+    created_at=None,
+):
+    conn.execute(
+        "INSERT INTO rules"
+        " (root, match_kind, pattern, rule_id, category, subfolder, source,"
+        "  created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT (root, match_kind, pattern) DO UPDATE SET"
+        "  rule_id = excluded.rule_id,"
+        "  category = excluded.category,"
+        "  subfolder = excluded.subfolder,"
+        "  source = excluded.source",
+        (
+            str(root),
+            match_kind,
+            pattern,
+            rule_id,
+            category,
+            subfolder,
+            source,
+            created_at or now(),
+        ),
+    )
+    conn.commit()
+
+
+def rule_rows(conn, root):
+    return _many(
+        conn,
+        "SELECT * FROM rules WHERE root = ? ORDER BY match_kind, pattern",
+        (str(root),),
+    )
+
+
+def keep_row(conn, root, *, match_kind, pattern, created_at=None):
+    conn.execute(
+        "INSERT OR IGNORE INTO keep_list (root, match_kind, pattern, created_at)"
+        " VALUES (?, ?, ?, ?)",
+        (str(root), match_kind, pattern, created_at or now()),
+    )
+    conn.commit()
+
+
+def keep_rows(conn, root):
+    return _many(
+        conn,
+        "SELECT * FROM keep_list WHERE root = ? ORDER BY match_kind, pattern",
+        (str(root),),
+    )
 
 
 # Quarantine.

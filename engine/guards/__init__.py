@@ -9,12 +9,19 @@ journals what it refused and under which id, because a refusal nobody can find
 afterwards might as well not have happened.
 
     G1   engine/paths.py        scope lock, resolve and refuse outside the root
+    G2   engine/guards/g2.py    tool allowlist, the agent sees four tools
+    G3   engine/guards/g3.py    budgets, the meter that makes a loop finite
+    G4   engine/guards/g4.py    plan schema, the only thing that causes action
     G5   engine/guards/g5.py    important floor, a flagged file is never
                                 quarantined
+    G8   engine/guards/g8.py    untrusted content, names and previews are data
     G9   executor/operations.py the hash must still match before a move
     G10  executor/operations.py no overwrite, number the target instead
+    G11  engine/guards/g11.py   data leaving the PC, previews only
 
-G2, G3, G4, G8 and G11 arrive with the MCP tool server at M4. G6 and G7 need
-confidence and volume figures that only a real planner produces, and land with
-the model at M5.
+The numbers each one enforces live in `engine/policy.py`, versioned, so a
+budget cannot disagree with itself.
+
+G6 and G7 need confidence and volume figures that only a real planner
+produces, and land with the model at M5.
 """

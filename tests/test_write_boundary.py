@@ -87,6 +87,14 @@ ALLOWED = {
     # The store creates its own database inside the data folder it is handed.
     # It writes nothing anywhere else, which is why `mkdir` is the only entry.
     "engine/store.py": frozenset({"mkdir"}),
+    # The MCP tool server. `run` here is an event loop and the SDK's own
+    # server loop, never a subprocess: `anyio.run(serve, session)` and
+    # `server.run(read, write, options)`. The entry is kept honest by
+    # `test_the_only_run_calls_in_the_tool_server_are_event_loops` below,
+    # which checks what each `run` is called on, so this is not a blanket
+    # pass for the word. The server's only write is rows in the plan store,
+    # which is SQL and not a file primitive, so it needs no entry at all.
+    "tools/server.py": frozenset({"run"}),
 }
 
 # The executor is the only writer in the product, so every write primitive is
@@ -246,10 +254,74 @@ def test_the_allowlist_names_only_files_that_exist():
 
 
 def test_the_allowlist_is_the_whole_story():
-    """Outside the executor, exactly these three files may write."""
+    """Outside the executor, exactly these files may write."""
     assert set(ALLOWED) == {
         "evals/builder.py",
         "evals/answer_key.py",
         "evals/evidence.py",
         "engine/store.py",
+        "tools/server.py",
     }
+
+
+# The tool server (M4 brief, B.1: "The server opens files read-only. Extend the
+# write-boundary test to tools/, with the plan store write as its only allowed
+# write.")
+
+
+def test_the_only_run_calls_in_the_tool_server_are_event_loops():
+    """`run` is allowlisted for tools/server.py, so the entry has to be
+    precise: these two, on these two objects, and nothing else. A
+    `subprocess.run` added to that file would fail here even though the word
+    is allowed."""
+    tree = ast.parse((REPO / "tools" / "server.py").read_text(encoding="utf-8"))
+
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        if isinstance(function, ast.Attribute) and function.attr == "run":
+            owner = function.value
+            found.append(owner.id if isinstance(owner, ast.Name) else type(owner).__name__)
+        elif isinstance(function, ast.Name) and function.id == "run":
+            found.append("<bare>")
+
+    assert found, "the server does start a loop, so this test is looking at something"
+    assert set(found) <= {"anyio", "server"}, found
+
+
+def test_the_tool_server_writes_only_the_plan_store():
+    """Its one write is rows, through the store's own API. Nothing in the
+    package opens a file for writing or moves anything, which is what the
+    per-file tests above establish; this one checks the write it is *for* is
+    actually there, so a server that had quietly stopped proposing plans would
+    not pass by writing nothing at all."""
+    source = (REPO / "tools" / "toolset.py").read_text(encoding="utf-8")
+
+    assert "store.add_plan_line(" in source
+    assert "store.create_plan(" in source
+
+
+def test_no_engine_or_tool_module_shells_out():
+    """The tool server is a child process, and the engine never starts one
+    itself: the MCP SDK does, from the fixed argv in engine/toolclient.py that
+    tests/test_mcp_server.py pins down. So `subprocess` has no business being
+    imported anywhere in these two packages."""
+    offenders = []
+
+    for path in FILES:
+        if _relative(path).split("/")[0] not in ("engine", "tools"):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [(node.module or "").split(".")[0]]
+            else:
+                continue
+            if "subprocess" in names:
+                offenders.append(f"{_relative(path)}:{node.lineno}")
+
+    assert offenders == []
