@@ -51,7 +51,7 @@ From the brief and `docs/05-milestones.md`.
 
 | Check | Verdict | Evidence |
 |---|---|---|
-| CI green on windows-latest and ubuntu-latest, using the mock models | **CI_VERDICT** | CI_EVIDENCE |
+| CI green on windows-latest and ubuntu-latest, using the mock models | **pass** | CI run [42877723325](https://github.com/artifix09/downloads-triage/actions/runs/42877723325) on `7634ba2`: windows-latest 1519 passed / 4 skipped, ubuntu-latest 1521 passed / 2 skipped. The push run 42877708514 on the same commit is green too |
 | With the local model, both seeds meet every docs/06 pass mark | **pass**, 9/9 on seed 1729 and on seed 20261031 | the two scorecards in heading 4, from runs on the owner's PC on 2026-11-10; commands in heading 4. Not reproducible in CI, which has no model |
 | The model makes no quarantine of its own (D30), and a test proves validation converts one | **pass** | `tests/test_validate.py::test_d30_converts_a_model_quarantine_that_reached_validation`, `tests/test_batch_red_team.py::test_a_quarantine_line_becomes_needs_your_look`. In both real runs the model proposed no quarantine at all |
 | G6 and G7 each have tests, including the second confirmation for G7 | **pass** | `tests/test_g6.py` (8 tests), `tests/test_g7.py` (10 tests), `tests/test_graph.py::test_quarantining_over_thirty_percent_asks_a_second_time`, `::test_declining_the_second_confirmation_moves_nothing`, `::test_confirming_the_second_time_applies` |
