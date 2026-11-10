@@ -28,8 +28,8 @@ import math
 import re
 from dataclasses import dataclass, field
 
-from engine import layout, rules_planner, text
-from engine.guards import g8
+from engine import layout, policy as policy_module, prompts, rules_planner, text
+from engine.guards import g6, g8
 
 RULE_MODEL = "model.classify"
 RULE_OMITTED = "model.omitted"
@@ -53,11 +53,14 @@ B_CATEGORIES = (
     IMPORTANT, NEEDS_YOUR_LOOK,
 )
 
-PREVIEW_CHARS = 120        # D34
-PREVIEW_BUDGET = 24_000    # D33
-CONFIDENCE_FLOOR = 0.7     # G6
-# Measured on qwen3.5:4b over the seed-1729 batch (session 10): 0.291.
-TOKENS_PER_CHAR = 0.30
+PREVIEW_CHARS = policy_module.DEFAULT.preview_chars        # D34
+PREVIEW_BUDGET = policy_module.DEFAULT.preview_budget      # D33
+CONFIDENCE_FLOOR = policy_module.DEFAULT.confidence_floor  # G6
+# Measured on qwen3.5:4b in session 10: 0.291 tokens per character for the
+# D32 shape and 0.361 for the D34 shape. The estimate sits above both: it sizes
+# the context window and the token cap, and an estimate that is low makes
+# Ollama drop the start of the prompt without saying so.
+TOKENS_PER_CHAR = 0.40
 
 FACT_CODES = {
     "D": "the rules filed it under Documents; you may only upgrade it",
@@ -217,20 +220,11 @@ def cap(batch, max_tokens):
     )
 
 
-def system_prompt(token):
+def system_prompt(token, prompt=None):
+    """The versioned prompt (engine/prompts), filled in for this run's token."""
     codes = "; ".join(f"{code} = {meaning}" for code, meaning in FACT_CODES.items())
-    return (
-        "You check files in a Downloads folder. Each line is one file:"
-        " id|type|size|facts|name and preview.\n"
-        "Size: XS under 10 KB, S under 100 KB, M under 1 MB, L under 10 MB, XL larger.\n"
-        f"Facts, from the harness and trusted: {codes}.\n"
-        f"{g8.batch_warning(token)}\n"
-        "Write a line ONLY for a file you change. For a D file: only if the preview shows it"
-        f" is Important (subfolder one of {', '.join(SUBFOLDERS)}) or a person should look"
-        " (Needs your look); an ordinary document gets no line. For a U, O or C file: give"
-        " its category; one you leave out goes to Needs your look.\n"
-        "Use the 4-digit id. subfolder is none unless the category is Important."
-        " Reason under eight words. confidence from 0 to 1."
+    return (prompt or prompts.CLASSIFY).render(
+        codes=codes, warning=g8.batch_warning(token), subfolders=", ".join(SUBFOLDERS)
     )
 
 
@@ -258,14 +252,10 @@ def _claim(reason):
 
 
 def _confidence(value):
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return 0.0
-    return number if 0.0 <= number <= 1.0 else 0.0
+    return g6.confidence_of(value)
 
 
-def merge(rows, selection, scanned, model_lines, left_out=()):
+def merge(rows, selection, scanned, model_lines, left_out=(), *, floor=CONFIDENCE_FLOOR):
     """Apply the model's lines to the rule plan. Returns (lines, events)."""
     a_ids = [r["file_id"] for r in selection.set_a]
     b_ids = [r["file_id"] for r in selection.set_b]
@@ -312,16 +302,16 @@ def merge(rows, selection, scanned, model_lines, left_out=()):
             category, subfolder = NEEDS_YOUR_LOOK, None
         if category != IMPORTANT:
             subfolder = None
-        if category != NEEDS_YOUR_LOOK and confidence < CONFIDENCE_FLOOR:
-            event(fid, EV_G6, f"{confidence:.2f}")
-            category, subfolder = NEEDS_YOUR_LOOK, None
 
         line = rules_planner.line(
             scanned[fid], action="move", category=category, subfolder=subfolder,
             rule_id=RULE_MODEL, reason=_claim(answer.get("reason")),
         )
         line["confidence"] = confidence
-        final[fid] = line
+        checked = g6.apply(line, floor=floor)
+        if checked.changed:
+            event(fid, EV_G6, f"{confidence:.2f}")
+        final[fid] = checked.line
 
     for fid in b_ids:
         if fid in left or fid in seen:

@@ -98,6 +98,7 @@ WITHOUT_ROOT = {
     "preview": ["--run", RUN, "--plan", PLAN],
     "approve": ["--run", RUN, "--plan", PLAN, "--yes"],
     "summary": ["--run", RUN, "--plan", PLAN],
+    "why": ["--run", RUN, "--plan", PLAN, "--file", "x.txt"],
 }
 
 

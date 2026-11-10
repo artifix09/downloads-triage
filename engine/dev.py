@@ -7,6 +7,7 @@
     python -m engine.dev apply   --data <dir> --root <fixture> --run <id> --plan <id>
     python -m engine.dev summary --data <dir> --run <id> [--plan <id>]
     python -m engine.dev run     --data <dir> --root <fixture> --run <id> --plan <id>
+    python -m engine.dev why     --data <dir> --run <id> --plan <id> --file <name or scan id>
 
 **It cannot be pointed at a real folder.** Every command resolves the root and
 refuses it unless it is under the system temporary folder, and the refusal
@@ -30,7 +31,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from engine import flagging, journal, rules_planner, safe_root, scan as scan_module, store
+from engine import flagging, journal, rules_planner, safe_root, scan as scan_module, store, why
 from engine.guards import g5
 from executor import apply as apply_module
 
@@ -289,6 +290,20 @@ def cmd_summary(args):
 # run: the whole loop.
 
 
+def cmd_why(args):
+    """M5 brief B.3: why one plan line says what it says."""
+    _root_for(args)
+    conn = store.connect(args.data)
+    try:
+        print(why.explain(conn, args.run, args.plan, args.file))
+    except why.NotInPlan as missing:
+        print(f"why: {missing}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    return 0
+
+
 def cmd_run(args):
     for step in (cmd_scan, cmd_plan, cmd_preview, cmd_approve, cmd_apply, cmd_summary):
         print(f"\n--- {step.__name__.removeprefix('cmd_')} ---")
@@ -301,7 +316,7 @@ def cmd_run(args):
 # Every command, named here so `tests/test_dev_cli.py` can assert that each one
 # is covered by a root-refusal test. A new command added without one would
 # otherwise be a new way to reach a real folder, found by nobody.
-COMMANDS = ("scan", "plan", "preview", "approve", "apply", "summary", "run")
+COMMANDS = ("scan", "plan", "preview", "approve", "apply", "summary", "run", "why")
 
 
 def main(argv=None):
@@ -336,6 +351,9 @@ def main(argv=None):
     add("apply", cmd_apply)
     add("summary", cmd_summary, root=False)
     add("run", cmd_run, yes=True)
+    add("why", cmd_why, root=False).add_argument(
+        "--file", required=True, help="a file name from the scan, or its scan id"
+    )
 
     args = parser.parse_args(argv)
 

@@ -264,6 +264,28 @@ def check(lines, *, policy_=None, known_file_ids=None):
     return tuple(refused)
 
 
+def coverage(lines, scan_ids):
+    """M5: a merged plan must name every scanned file exactly once.
+
+    The rule plan does by construction; a merge of rule and model lines could
+    drop a file or name one twice through a bug, and either would leave a file
+    nobody decided about. Returned as refusals with line number 0, because the
+    fault is the plan's and not one line's.
+    """
+    seen = {}
+    for line in lines:
+        file_id = _get(line, "file_id")
+        seen[file_id] = seen.get(file_id, 0) + 1
+
+    refused = []
+    for file_id in sorted(set(scan_ids) - set(seen)):
+        refused.append(Refusal(0, file_id, ("the plan has no line for this scanned file",)))
+    for file_id, count in sorted(seen.items(), key=lambda item: str(item[0])):
+        if count > 1:
+            refused.append(Refusal(0, file_id, (f"the plan names this file {count} times",)))
+    return tuple(refused)
+
+
 def record(conn, run_id, refusals):
     """Journal each refusal under G4 (docs/03: every refusal is journaled)."""
     for refusal in refusals:

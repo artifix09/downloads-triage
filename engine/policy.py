@@ -33,7 +33,9 @@ from engine import scan
 
 # Bumped when a default below changes, so a journal line naming a version
 # means something a year later.
-VERSION = "policy-1"
+# policy-2 (M5): G6's floor, G7's two thresholds and the model batch's limits
+# (D33, D34) joined the numbers a guard enforces.
+VERSION = "policy-2"
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,17 @@ class Policy:
     # paid for out of `tokens`, and is therefore a bug rather than a
     # conversation. G11 refuses one.
     outbound_chars: int = 100_000 * 4
+    # G6 (docs/03): a line under 0.7 goes to Needs your look.
+    confidence_floor: float = 0.7
+    # G7 (docs/03): quarantining more than 30% of files, or more than 2 GB,
+    # needs a second confirmation. "2 GB" is read as 2,000,000,000 bytes, the
+    # smaller of the two readings, so the check fires sooner rather than later.
+    volume_share: float = 0.30
+    volume_bytes: int = 2_000_000_000
+    # The model batch: D34's prompt target, D34's preview cut, D33's budget.
+    model_prompt_tokens: int = 8_500
+    preview_chars: int = 120
+    preview_budget: int = 24_000
 
     # Not ours: see the module docstring.
     scan_page_size: int = scan.SCAN_PAGE_SIZE
