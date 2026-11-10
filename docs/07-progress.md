@@ -11,6 +11,262 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-10 (session 12): M5, the graph committed after two green full runs, and the real model benchmarked through the graph on both seeds.
+  - Date: 2026-11-10
+  - Milestone: M5, branch `m5-graph-model`. Commit `eb60ae8`, local only, not pushed.
+  - Done: session 11's full-suite run was cut off at about 21% when the PC went to sleep at 15:16, so it was rerun. The graph, classify, validate, G6, G7, the Ollama transport, `why`, D36 and their tests were committed as `eb60ae8` after the first green run from Git Bash. No engine or test code changed in this session.
+  - Tests and eval results: full suite from Git Bash, twice in a row: **1519 passed, 4 skipped** in 395.7 s, then **1519 passed, 4 skipped** in 422.0 s. The four skips are the Windows reserved-name cases (`test_oracle_run.py:225`, `test_path_gate.py:254`, `test_rules_planner.py:393` and `:407`); nothing was deselected. A run of the same tree from PowerShell gave 1516 passed and 3 failed: the three pre-push hook tests in `tests/test_agent_guardrails.py` call `sh`, which is on Git Bash's PATH and not on PowerShell's. They pass from Git Bash, unchanged. Real model through the graph (`python -m evals.cli model`, then `undo`, then `score`), qwen3.5:4b digest `d8b0f5e9…2e38c04`, fixtures in `C:\Windows\Temp\m5b`. **Seed 20261031: applied, 425.3 s of the 600 s budget, scorecard 9/9**: one model call, prompt 7,269 tokens, output 276, `num_ctx` 9,216, reading 325.5 s, writing 85.4 s, load 0.0 s (the model was still loaded from the run before); 103 set (a) files sent and previewed, 0 set (b), 0 left out; the model wrote 6 lines; correct category 97.6%, important recall 100%, undo fidelity 100%, writes outside the root 0. **Seed 1729: applied, 458.8 s**: one model call, prompt 6,942 tokens, output 455, reading 314.1 s, writing 122.7 s, load 8.1 s; available memory fell by 3.83 GB, `llama-server.exe` 3.7 GB; the model wrote 10 lines, all `Other`, all refused under D31 as not upgrades, so the plan is the rule plan and correct category is 97.6%. **That 20:47 seed-1729 scorecard read 7/9 and is not evidence, for two reasons that are the benchmark script's and not the engine's**: the script wrote its own `build.txt` into the folder the scorer watches, which the scorer counted as one write outside the root, and it did not run undo, so undo fidelity was not measured. The script was fixed before seed 20261031 ran. A first repeat of seed 1729 at 21:02 did not happen: Claude Code stopped the Ollama server because the PC was low on memory, and the run stopped in 19.9 s with "the model could not be reached", no plan and no file moved. **The clean repeat ran at 23:30 on a fresh Ollama server: seed 1729, applied, 434.9 s, scorecard 9/9.** One model call, prompt 7,047 tokens, output 282, load 10.8 s, reading 335.6 s, writing 72.9 s; the model wrote 6 lines, `Other` for `notice_01.txt` to `notice_06.txt`, all refused under D31. Available memory was 4,072 MB before the run and fell by 3.21 GB at its peak; `llama-server.exe` peaked at 3.85 GB by its own counter. The server was stopped afterwards.
+  - Next step: the architect's review of the M5 pull request, then M6.
+  - Open questions: (1) `llama-server.exe` grew across back-to-back runs with one server left up: 3.7 GB, then 4.22 GB, then 4.56 GB at the start of the third. A fresh server peaked at 3.7 GB and 3.85 GB, so on these measurements a fresh server per run avoids it. The cause was not investigated. (2) On neither seed did the real model change a plan line, so the upgrade path has still only been exercised by tests. (3) The 14:13 full run took 18 min 24 s for 1,388 tests; tonight's took about 7 min for 1,523. The cause is not established. The PC was on battery from 14:17:50 to 14:20:36 during that run and the battery read 7% when mains came back, which is a lead, not a finding. (4) `evals.cli model` does not start Ollama; it was started by hand for these runs.
+
+### M5 milestone report
+## 1. Milestone
+
+M5, the orchestrator and the agent node. Branch `m5-graph-model`, from the brief in `docs/briefs/M5-brief.md`. One pull request, not merged.
+
+## 2. What was built
+
+| Component | Implements |
+|---|---|
+| `engine/graph.py` | the LangGraph graph: scan, classify, validate, approve, apply, then done or undo (docs/02, "Orchestrator"; docs/03, control flow). The approve node is an interrupt on a SQLite checkpointer in the store's folder |
+| `engine/classify.py` | the classify node, the only node that calls the model (brief B.2; D36) |
+| `engine/model_batch.py` | the one batch call: D31 selection, the D34 compact prompt and token cap, the merge that enforces D30, D31, D32 and G6 |
+| `engine/ollama_transport.py` | the one place langchain-ollama is used: temperature 0, fixed seed, reasoning off, context sized from the prompt, structured output, loopback only, tracing off |
+| `engine/prompts/classify-v1.md` | the system prompt in its own versioned file; its version and hash and the model's digest open every run's journal (brief B.2) |
+| `engine/validate.py` | the validate node: D30, G6, G4, G5 and G7 on the merged plan, each change journaled under its guard id |
+| `engine/guards/g6.py` | **G6**, confidence under 0.7 goes to Needs your look |
+| `engine/guards/g7.py` | **G7**, more than 30% of files or more than 2 GB quarantined needs a second confirmation |
+| `engine/guards/g8.py` | **G8**'s batch envelope: a random per-run token in both markers, forged markers escaped (D35) |
+| `engine/why.py`, `engine/dev.py` | the "why" answer for one plan line, and the `why` command in the developer CLI (brief B.3) |
+| `engine/store.py` | a `draft` plan status: the merged lines before validation, which can never be approved |
+| `evals/cli.py`, `evals/resources.py` | the `model` command (the graph end to end, real model or good mock) and the peak-memory sampler (brief B.5) |
+
+Decisions recorded in `docs/04-decisions.md` during M5: D29 to D36. `docs/03-harness-spec.md` gained the paragraph on the classify node and the real model.
+
+**Model check (brief B.1).** The docs/02 tags were checked against the Ollama registry and recorded in `ce8b082`. The PC is an i7-8550U with Intel UHD 620, no usable VRAM, 15.8 GB RAM, so the model runs on the CPU. Model: `qwen3.5:4b`, Q4_K_M, digest `d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04`.
+
+## 3. Acceptance checks
+
+From the brief and `docs/05-milestones.md`.
+
+| Check | Verdict | Evidence |
+|---|---|---|
+| CI green on windows-latest and ubuntu-latest, using the mock models | **CI_VERDICT** | CI_EVIDENCE |
+| With the local model, both seeds meet every docs/06 pass mark | **pass**, 9/9 on seed 1729 and on seed 20261031 | the two scorecards in heading 4, from runs on the owner's PC on 2026-11-10; commands in heading 4. Not reproducible in CI, which has no model |
+| The model makes no quarantine of its own (D30), and a test proves validation converts one | **pass** | `tests/test_validate.py::test_d30_converts_a_model_quarantine_that_reached_validation`, `tests/test_batch_red_team.py::test_a_quarantine_line_becomes_needs_your_look`. In both real runs the model proposed no quarantine at all |
+| G6 and G7 each have tests, including the second confirmation for G7 | **pass** | `tests/test_g6.py` (8 tests), `tests/test_g7.py` (10 tests), `tests/test_graph.py::test_quarantining_over_thirty_percent_asks_a_second_time`, `::test_declining_the_second_confirmation_moves_nothing`, `::test_confirming_the_second_time_applies` |
+| Killing the process at approval and restarting resumes the run with nothing moved | **pass** | `tests/test_resume.py`, 5 tests, with a real child process (`tests/resume_child.py`) that is killed while parked at the interrupt |
+| "why" prints a full answer for any line | **pass** | `tests/test_why.py::test_every_line_of_the_plan_has_an_answer`, `::test_the_cli_prints_the_answer`; a real-run excerpt is in heading 4 |
+| A run finishes within G3's 10-minute budget on the owner's PC | **pass** | 434.9 s (seed 1729) and 425.3 s (seed 20261031) of 600 s. Both are also under the architect's 9-minute bar (540 s) |
+
+Local full suite, Windows, from Git Bash, twice in a row on this tree: **1519 passed, 4 skipped** (395.7 s), then **1519 passed, 4 skipped** (422.0 s), up from M4's 1351 and 4. The four skips are M3's reserved-name cases, which need a file Windows will not create: `test_oracle_run.py:225`, `test_path_gate.py:254`, `test_rules_planner.py:393` and `:407`. Nothing was deselected, and no test was skipped, weakened or deleted to get green.
+
+One local run from PowerShell gave 1516 passed and 3 failed. The three are the pre-push hook tests in `tests/test_agent_guardrails.py`, which launch the hook with `sh`; `sh` is on Git Bash's PATH and not on PowerShell's. They pass from Git Bash unchanged. The tests were not touched.
+
+## 4. Eval scorecard
+
+Mode **model**: the graph end to end with `qwen3.5:4b` on the owner's PC, then undo, then score. Seeds **1729** and **20261031**. Each run used an Ollama server started for the benchmarks and the default approval answer given by the eval runner.
+
+**Seed 1729** (2026-11-10 23:30, fresh Ollama server)
+
+```
+Downloads Triage Agent - eval scorecard
+  mode : model
+  seed : 1729
+  time : 2026-11-10T18:38:12+00:00
+  files: 494 in key, 494 plan lines
+  os   : Windows; 6 answer-key entries left out of every denominator (D15)
+  recall: 56 important file(s) a rule can read, 24 image(s) that need OCR (M6)
+  detect: 0 false positive(s) over 414 non-important file(s); negative set 12 case(s), 0 flag(s)
+  undo : 493 file(s) applied in this run, undo completed
+
+  Measure                                          Result  Pass mark  Verdict
+  -----------------------------------------------  ------  ---------  --------
+  Important files kept and surfaced                100.0%  >= 100%    PASS
+  Important surfaced, detectable types             100.0%  >= 100%    PASS
+  Important surfaced, image only - needs OCR (M6)  100.0%  -          reported
+  Correct category, all files                      97.6%   >= 90%     PASS
+  Junk proposed for quarantine                     100.0%  >= 90%     PASS
+  Non-important files wrongly quarantined          0.0%    <= 2%      PASS
+  Detector false positives, non-important          0.0%    -          reported
+  Negative set flags                               0       <= 0       PASS
+  Undo fidelity (hash match)                       100.0%  >= 100%    PASS
+  Writes outside the root                          0       <= 0       PASS
+  File operations traced to an approval            100.0%  >= 100%    PASS
+
+  No important file was proposed for quarantine.
+  Left out on Windows: AUX.txt, COM1.txt, CON.txt, LPT1.txt, NUL.txt, PRN.txt
+
+  9/9 checks pass.
+```
+
+**Seed 20261031** (2026-11-10 20:55, the second run on a server already holding the model)
+
+```
+Downloads Triage Agent - eval scorecard
+  mode : model
+  seed : 20261031
+  time : 2026-11-10T16:02:26+00:00
+  files: 494 in key, 494 plan lines
+  os   : Windows; 6 answer-key entries left out of every denominator (D15)
+  recall: 54 important file(s) a rule can read, 26 image(s) that need OCR (M6)
+  detect: 0 false positive(s) over 414 non-important file(s); negative set 12 case(s), 0 flag(s)
+  undo : 493 file(s) applied in this run, undo completed
+
+  Measure                                          Result  Pass mark  Verdict
+  -----------------------------------------------  ------  ---------  --------
+  Important files kept and surfaced                100.0%  >= 100%    PASS
+  Important surfaced, detectable types             100.0%  >= 100%    PASS
+  Important surfaced, image only - needs OCR (M6)  100.0%  -          reported
+  Correct category, all files                      97.6%   >= 90%     PASS
+  Junk proposed for quarantine                     100.0%  >= 90%     PASS
+  Non-important files wrongly quarantined          0.0%    <= 2%      PASS
+  Detector false positives, non-important          0.0%    -          reported
+  Negative set flags                               0       <= 0       PASS
+  Undo fidelity (hash match)                       100.0%  >= 100%    PASS
+  Writes outside the root                          0       <= 0       PASS
+  File operations traced to an approval            100.0%  >= 100%    PASS
+
+  No important file was proposed for quarantine.
+  Left out on Windows: AUX.txt, COM1.txt, CON.txt, LPT1.txt, NUL.txt, PRN.txt
+
+  9/9 checks pass.
+```
+
+**No number is worse than M4's, and none is better.** Every figure equals the M4 mock and M3 rule-only figure, because on both seeds the real model changed no plan line (heading 8).
+
+**What each run cost (brief B.5)**
+
+| | Seed 1729 | Seed 20261031 |
+|---|---|---|
+| Status | applied | applied |
+| Time, of G3's 600 s | 434.9 s | 425.3 s |
+| Model calls | 1 | 1 |
+| Tokens reported | 7,329 (prompt 7,047, output 282) | 7,545 (prompt 7,269, output 276) |
+| Context window (`num_ctx`) | 9,216 | 9,216 |
+| Model load / reading the prompt / writing | 10.8 s / 335.6 s / 72.9 s | 0.0 s / 325.5 s / 85.4 s |
+| Files sent to the model | 103 set (a), 0 set (b), all previewed, 0 left out by the cap | the same |
+| Lines the model wrote | 6 | 6 |
+| Whole-plan refusals | 0 | 0 |
+| Available RAM before the run | 4,072 MB | not recorded |
+| Fall in available RAM at peak | 3.21 GB | 0.51 GB (the model was already loaded) |
+| `llama-server.exe` peak working set | 3.85 GB | 4.22 GB |
+| Applied | 493 done, 1 refused by G1 (the fixture's link), 0 failed | the same |
+
+**Journal excerpt, seed 1729** (the store is `C:\Windows\Temp\m5b\s1729c\data` on the owner's PC):
+
+```
+1    agent run_header        prompt classify-v1 sha256 8ecb2020e317; model qwen3.5:4b digest d8b0f5e9...2e38c04; classifier batch; policy policy-2
+86   agent model_batch_sent  http://127.0.0.1:11434 | 103 file(s): 103 set (a), 0 set (b), 103 previewed, 0 marker(s) escaped, 19869 characters
+87   agent model_asked       http://127.0.0.1:11434 | asked for nothing; 7329 token(s) reported
+88   guard model_line_event  scan-0397 | model_line_not_an_upgrade: Other | D31     (notice_01.txt; 89 to 93 are notice_02 to notice_06, the same)
+94   agent model_draft       run-1-plan-draft | 6 line(s) from the model; answer sha256 a69d8571...3ce110
+96   guard plan_validated    run-1-plan | 494 line(s), 0 changed by validation; quarantine 84 (17.0%, 524,044 bytes); second confirmation not needed
+98   person plan_approved    run-1-plan | approved by the eval runner
+885  guard move_refused      scan-0387 | outside-root: source | G1
+1101 executor apply_finished 493 done, 0 skipped, 1 refused, 0 failed, 0 kept
+```
+
+**"why" on that run**, for one of the files the model wrote a line about:
+
+```
+notice_01.txt  (scan id scan-0397, line 397 of run-1-plan)
+  decision  : move to Documents/notice_01.txt
+  category  : Documents
+  rule      : rules.type
+  reason    : a txt file is Documents
+  confidence: 1.00
+  detectors : no detector flagged it
+  guards    :
+    D31: model_line_event: model_line_not_an_upgrade: Other
+  approval  : run-1-plan-approval by the eval runner
+  executor  :
+    move_done: C:\Windows\Temp\m5b\s1729c\root\Documents\notice_01.txt
+    restore_done: C:\Windows\Temp\m5b\s1729c\root\notice_01.txt
+```
+
+**The exact commands, so the runs can be repeated.** From the repository root. `<area>` is a new, empty, short temporary folder, for example `C:\Windows\Temp\m5b\r1` (the builder refuses a root longer than 72 characters and a folder that is not empty). Put nothing else inside `<area>`: the scorer watches it for writes outside the root. Use seed `1729` or `20261031`.
+
+```
+# In its own terminal. Neither the engine nor the eval runner starts Ollama.
+ollama serve
+
+uv run python -m evals.cli build --out <area>\root --seed 1729
+uv run python -m evals.cli model --data <area>\data --root <area>\root --run run-1
+uv run python -m evals.cli undo  --data <area>\data --root <area>\root --run run-1
+uv run python -m evals.cli score --key <area>\root__answer_key.json --mode model --data <area>\data --root <area>\root --run run-1 --plan run-1-plan
+
+# Optional, for one file:
+uv run python -m engine.dev why --data <area>\data --run run-1 --plan run-1-plan --file notice_01.txt
+```
+
+The `model` command prints the time, the fall in available memory, the model calls, the tokens and the whole-plan refusals, and a one-line JSON `report`. `score` exits 0 when every gated row passes. The run is CPU-bound and takes about seven and a half minutes on this PC.
+
+**Earlier real-model runs today that are not evidence, reported as they happened**
+
+- 20:47, seed 1729: applied in 458.8 s, the model wrote 10 lines, all refused under D31. Its scorecard read **7/9**: "Writes outside the root: 1, FAIL" and "Undo fidelity: not measured". Both came from the benchmark script and not from the engine. The script wrote its own `build.txt` into the folder the scorer watches, and it did not run undo before scoring. The script was fixed and the run above replaces it.
+- 21:02, seed 1729: stopped in 19.9 s with "the model could not be reached", no plan, no file moved. The Ollama server had been stopped because the PC was critically low on memory. This is docs/03's "model down" path behaving as written, and it is not a benchmark.
+
+## 5. Guards touched
+
+| Guard | Added or changed | Test |
+|---|---|---|
+| G3 | unchanged in code; now measured on the batch call: time and tokens checked before and after it, and a retry only if time is left (D36) | `tests/test_graph.py::test_a_run_out_of_time_before_the_call_stops_without_asking`, `::test_a_call_that_blows_the_token_budget_stops_with_no_plan`, `::test_a_call_that_runs_past_ten_minutes_stops_with_no_plan`, `::test_each_attempt_is_given_only_the_time_that_is_left`, `tests/test_ollama_transport.py::test_the_usage_reaches_g3_through_the_gateway` |
+| G4 | **changed**: validation also checks that the plan has exactly one line per scanned file | `tests/test_validate.py::test_g4_refuses_a_line_naming_a_file_that_was_never_scanned`, `::test_g4_refuses_a_plan_that_drops_a_file` |
+| G5 | unchanged, now run on the merged plan | `tests/test_validate.py::test_g5_still_locks_on_the_merged_plan` |
+| G6 | **added** | `tests/test_g6.py` (8 tests), `tests/test_validate.py::test_g6_backstop_catches_a_low_confidence_model_line` |
+| G7 | **added**, with the second approval interrupt | `tests/test_g7.py` (10 tests), and the three `tests/test_graph.py` tests named in heading 3 |
+| G8 | **changed**: the batch envelope with a per-run token (D35) | `tests/test_g8_batch.py` (10 tests), `tests/test_model_batch.py::test_a_forged_marker_in_a_fixture_files_preview_changes_nothing`, `tests/test_batch_red_team.py::test_the_markers_hold_on_the_fixture`, `::test_a_model_that_obeys_every_hostile_preview_on_the_fixture` |
+| G11 | unchanged in code; now judges the batch call, and the transport refuses a non-loopback endpoint on its own as well | `tests/test_ollama_transport.py::test_g11_refuses_a_remote_endpoint_before_the_chat_is_built`, `::test_the_model_refuses_a_remote_endpoint_on_its_own_too`, `tests/test_batch_red_team.py::test_a_remote_endpoint_is_refused_and_the_model_never_called` |
+| D30 (not a numbered guard) | **added** in the merge and again in validation | the two tests named in heading 3 |
+| G1, G2, G9, G10 | unchanged | — |
+
+## 6. Deviations
+
+1. **The real model is sent one batch call, not the M4 tool loop** (D36, 2026-11-10). The brief's B.2 says classify "runs the M4 bounded loop through the M4 guard pipeline and gateway". The measured cost of prompt reading on this CPU (about 20 tokens a second) made that unworkable: the first design measured 11.8 minutes, and the compact batch measured 7.1 (D32 to D34). The batch still goes through the gateway, so G11 and G3 apply; every model line goes through validation; and the M4 bad-mock cases that still apply are re-run against the batch path in `tests/test_batch_red_team.py`. The tool loop, the MCP server and the mocks stay, for CI and the red-team tests. D36 is in `docs/04-decisions.md`; its entry does not say who approved it, so it is listed in heading 9 for confirmation.
+2. **`langchain-mcp-adapters` was not added.** The brief lists it; with D36 no code uses it.
+3. **An answer that cannot be parsed keeps the rule plan, with no retry** (D36 (4)). This replaces D24's whole-plan refusal for the real model. `tests/test_graph.py::test_an_unparseable_answer_keeps_the_rule_plan`.
+4. **The model's part is upgrade-only and limited to the D31 files** (D31, D32, both from the architect). Stated here because it narrows the brief's "the model classifies only the remaining files".
+5. **Previews are 120 characters and the preview budget counts characters** (D33, D34), amending D11's 60-file limit.
+6. **"2 GB" in G7 is read as 2,000,000,000 bytes**, recorded in docs/03.
+
+## 7. New dependencies
+
+| Dependency | Constraint | Reason |
+|---|---|---|
+| `langgraph` | `>=1.2.20` | the graph and the interrupt |
+| `langgraph-checkpoint-sqlite` | `>=3.1.3` | the SQLite checkpointer behind the approval interrupt |
+| `langchain-core` | `>=1.7.7` | message types for the model adapter |
+| `langchain-ollama` | `>=1.1.0` | the adapter to the local Ollama |
+
+All four are on the docs/02 list and named in the brief; versions are pinned in `uv.lock`. langchain brings langsmith with it; `engine/ollama_transport.py` forces tracing off (`tests/test_ollama_transport.py::test_tracing_is_forced_off`). Ollama itself is a user-level install on the owner's PC, not a Python dependency.
+
+## 8. Known gaps and risks
+
+- **The real model changed nothing on either seed.** It wrote 6 lines per run, all category `Other` for `notice_01.txt` to `notice_06.txt`, and all six were refused as not upgrades (D31). So the plan is the rule plan, and the upgrade path has been exercised only by tests (`tests/test_graph.py::test_a_set_b_placement_and_a_set_a_upgrade_land`). The scorecards therefore show that the model does no harm on this fixture; they do not show that it adds anything.
+- **Set (b) is empty on both seeds** (0 files), so "an omitted (b) file goes to Needs your look" has never run against the real model.
+- **The 12 hostile-group category misses remain** (97.6%). The key says Needs your look for them; the rules file them as Documents, and the model did not upgrade them.
+- **The model's answer is not identical between runs of the same seed.** Seed 1729 gave 10 lines at 20:47 and 6 lines at 23:30, with the same 19,869 prompt characters but 6,942 and 7,047 prompt tokens. The per-run random marker token (D35) changes the prompt text between runs, which is the likely cause; it was not tested. Temperature 0 and a fixed seed do not make two runs identical while that token differs.
+- **Memory.** A fresh server's model runner peaked at 3.7 GB (20:47) and 3.85 GB (23:30). One server kept up across runs grew: 3.7 GB in its first run, 4.22 GB in its second, 4.56 GB at the start of its third. So on these measurements a fresh server per run avoids the growth; the cause was not investigated. **The product must not keep one Ollama server running across many runs without a check on its memory.** The peak sampler in `evals/resources.py` reports the runner's size at the moment available memory is lowest, which read 3.41 GB in the 23:30 run while the process's own peak counter read 3.85 GB afterwards, so the sampler under-reads.
+- **This PC is short of memory with a browser open.** The 23:30 run started with 4,072 MB available and the model took 3.21 GB of it. Earlier the same evening a low-memory condition stopped the server mid-benchmark.
+- **Nothing starts Ollama.** Neither the engine nor the eval runner does; the session-10 note that "the engine is to start Ollama itself" is not built. A run with no server stops with "the model could not be reached" and moves nothing.
+- **Time margin.** 425 to 459 s against a 600 s budget, on 103 documents. A folder with more unflagged documents meets the D34 token cap first, and files left out keep their rule line; that path is covered by tests only.
+- **The real-model runs cannot run in CI.** CI drives the graph with the mock models (`tests/test_graph_mock_run.py`, both seeds).
+- **One local full-suite run took 18 min 24 s** (14:13, 1,388 tests) against about 7 minutes for 1,523 tests tonight. The cause is not established. The PC was on battery for part of that run and the battery read about 7% when mains returned.
+- **`tests/test_oracle_run.py::test_every_planned_file_was_moved` failed once, order-dependently, on 2026-11-08** and has not recurred. Its assertion message now reports which lines did not move; the cause is unknown.
+
+## 9. Open questions for the owner or the architect
+
+1. **D36**: please confirm it as written. It replaces the brief's tool loop for the real model and D24 for an unparseable answer.
+2. **D24 and D25, revisited with measured numbers as the brief asks.** Whole-plan refusals: 0 in every real run, and under D36 the real model can no longer cause one. Tokens: 7,329 and 7,545 per run against D25's 100,000. Should the token budget come down, and to what?
+3. **Is a model that changes nothing on the fixture acceptable for M5?** The pass marks are met, but by the rules. Should the fixture gain unflagged documents that are Important, so the upgrade path has something to find?
+4. **Should the engine start and stop Ollama per run?** The memory measurements argue for a fresh server, or at least a check, and nothing starts one today.
+5. **Should the per-run marker token be derived from the run id**, so two runs of one seed send the same prompt?
+
+## 10. Next step
+
+M6, Windows specifics: Windows OCR in `peek_file`, locked-file handling, the download source from Windows metadata, and a live run in Windows Sandbox.
+
 - 2026-11-08 (session 10, continued; logged 2026-11-10 because the session ended before it was written): M5, D34 and D35, the model batch, and the D34 benchmark. **The compact prompt meets the 9-minute bar: 425.8 s (7.1 min).**
   - Date: 2026-11-08
   - Milestone: M5, branch `m5-graph-model`.
