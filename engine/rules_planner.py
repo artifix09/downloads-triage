@@ -197,6 +197,18 @@ def plan_rows_from(conn, run_id, root, rows):
     return [_plan_one(conn, run_id, root, row, spare_copies) for row in rows]
 
 
+def line(row, *, action, category, rule_id, reason, subfolder=None):
+    """A plan line in the planner's own shape, for a caller that is not a rule.
+
+    The model batch (engine/model_batch.py) uses it, so a model's line and a
+    rule's line can never differ in anything but what they decided.
+    """
+    return _line(
+        row, action=action, category=category, rule_id=rule_id, reason=reason,
+        subfolder=subfolder,
+    )
+
+
 def _line(row, *, action, category, rule_id, reason, subfolder=None):
     name = row["name"]
     target = (
