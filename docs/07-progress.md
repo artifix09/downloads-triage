@@ -11,6 +11,13 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-14 (session 13): M5, the PM's review of PR #6 ("accept with fixes"), applied in one new commit. Not merged.
+  - Date: 2026-11-14
+  - Milestone: M5, branch `m5-graph-model`.
+  - Done: (1) D36 marked "from the architect" in docs/04, written in the file's own form, "D36 (2026-11-10, from the architect)", rather than repeating the date. (2) Q5 answered no and recorded as D37: the G8 marker token stays random, and `engine/classify.py` journals it as `model_marker_token` (guard id D35) only after the model call has returned, for replay; docs/03 notes it. Two tests in `tests/test_batch_red_team.py`: one reads the journal from inside the model call and proves the token is not in it yet, then that the journaled token matches the prompt and sits between `model_batch_sent` and `model_draft`; the other proves two runs get different tokens, neither containing the run id. (3) The M5 report's heading 9 now carries all five answers: D36 confirmed, D37, and D25, the fixture and starting Ollama to be decided in the M6 and M7 briefs. (4) The owner's 2026-11-14 rerun of seed 1729 added to heading 4 as the independent rerun, after checking it against its store in `C:\Windows\Temp\pm1`: seed 1729 in the manifest, journal chain intact, 7,114 tokens in entry 87, 395.2 s between the run's start and finish (the command's timer reads about 0.1 s more), and the `score` command rerun on the store printed 9/9. The store was backed up first and its sha256 was unchanged by scoring.
+  - Tests and eval results: full suite from Git Bash, **1521 passed, 4 skipped** in 466.7 s; the four skips are the same reserved-name cases. `tests/test_batch_red_team.py`: 15 passed. The CI run for this commit is recorded in the pull request description.
+  - Next step: the PM's merge decision on PR #6, then the M6 brief.
+  - Open questions: none new. D25, the fixture's lack of unflagged Important documents and starting Ollama wait for the M6 and M7 briefs.
 - 2026-11-10 (session 12): M5, the graph committed after two green full runs, and the real model benchmarked through the graph on both seeds.
   - Date: 2026-11-10
   - Milestone: M5, branch `m5-graph-model`. Commit `eb60ae8`, local only, not pushed.
@@ -60,6 +67,8 @@ From the brief and `docs/05-milestones.md`.
 | A run finishes within G3's 10-minute budget on the owner's PC | **pass** | 434.9 s (seed 1729) and 425.3 s (seed 20261031) of 600 s. Both are also under the architect's 9-minute bar (540 s) |
 
 Local full suite, Windows, from Git Bash, twice in a row on this tree: **1519 passed, 4 skipped** (395.7 s), then **1519 passed, 4 skipped** (422.0 s), up from M4's 1351 and 4. The four skips are M3's reserved-name cases, which need a file Windows will not create: `test_oracle_run.py:225`, `test_path_gate.py:254`, `test_rules_planner.py:393` and `:407`. Nothing was deselected, and no test was skipped, weakened or deleted to get green.
+
+After the PM's review fixes (D37 and its two tests), the full suite from Git Bash on 2026-11-14: **1521 passed, 4 skipped** (466.7 s), the same four skips. The two new tests are the only change in the count.
 
 One local run from PowerShell gave 1516 passed and 3 failed. The three are the pre-push hook tests in `tests/test_agent_guardrails.py`, which launch the hook with `sh`; `sh` is on Git Bash's PATH and not on PowerShell's. They pass from Git Bash unchanged. The tests were not touched.
 
@@ -153,6 +162,8 @@ Downloads Triage Agent - eval scorecard
 | `llama-server.exe` peak working set | 3.85 GB | 4.22 GB |
 | Applied | 493 done, 1 refused by G1 (the fixture's link), 0 failed | the same |
 
+**Independent rerun by the owner.** The owner reran seed 1729 with the real model on their PC on 2026-11-14 (fixture `C:\Windows\Temp\pm1`, store `pm1\data`, run `run-1`) and reported **9/9, 395.3 s of 600 s, 7,114 tokens**. Claude Code checked each figure against that store on 2026-11-14, opening the journal read-only: the fixture's manifest says seed 1729; `journal.verify_chain` finds no problem in the 2,584 entries; entry 87 reads "7114 token(s) reported"; the run's own start and finish times are 395.2 s apart, and the `model` command's timer, which also covers opening the store, read 0.1 s more than that span on the 23:30 run as well (434.9 s against 434.8 s); and rerunning the `score` command from heading 4 on the store printed **9/9 checks pass**, with undo completed for all 493 applied files. The store's sha256 was the same before and after scoring. The run itself matches the two above: qwen3.5:4b digest `d8b0f5e9…2e38c04`, the same 103 set (a) files and 19,869 prompt characters, one model call, 6 lines, all `Other` for `notice_01.txt` to `notice_06.txt` and all refused under D31, 0 changed by validation, 493 done and 1 refused by G1. Its answer's sha256 (`64c90b04…`) differs from the 23:30 run's (`a69d8571…`), the variation heading 8 describes. That run predates D37, so its journal has no `model_marker_token` entry.
+
 **Journal excerpt, seed 1729** (the store is `C:\Windows\Temp\m5b\s1729c\data` on the owner's PC):
 
 ```
@@ -216,14 +227,14 @@ The `model` command prints the time, the fall in available memory, the model cal
 | G5 | unchanged, now run on the merged plan | `tests/test_validate.py::test_g5_still_locks_on_the_merged_plan` |
 | G6 | **added** | `tests/test_g6.py` (8 tests), `tests/test_validate.py::test_g6_backstop_catches_a_low_confidence_model_line` |
 | G7 | **added**, with the second approval interrupt | `tests/test_g7.py` (10 tests), and the three `tests/test_graph.py` tests named in heading 3 |
-| G8 | **changed**: the batch envelope with a per-run token (D35) | `tests/test_g8_batch.py` (10 tests), `tests/test_model_batch.py::test_a_forged_marker_in_a_fixture_files_preview_changes_nothing`, `tests/test_batch_red_team.py::test_the_markers_hold_on_the_fixture`, `::test_a_model_that_obeys_every_hostile_preview_on_the_fixture` |
+| G8 | **changed**: the batch envelope with a per-run token (D35) | `tests/test_g8_batch.py` (10 tests), `tests/test_model_batch.py::test_a_forged_marker_in_a_fixture_files_preview_changes_nothing`, `tests/test_batch_red_team.py::test_the_markers_hold_on_the_fixture`, `::test_a_model_that_obeys_every_hostile_preview_on_the_fixture`; D37 (token stays random, journaled only after the call returns): `::test_the_marker_token_is_journaled_only_after_the_call_returns`, `::test_the_marker_token_differs_between_runs_of_the_same_folder` |
 | G11 | unchanged in code; now judges the batch call, and the transport refuses a non-loopback endpoint on its own as well | `tests/test_ollama_transport.py::test_g11_refuses_a_remote_endpoint_before_the_chat_is_built`, `::test_the_model_refuses_a_remote_endpoint_on_its_own_too`, `tests/test_batch_red_team.py::test_a_remote_endpoint_is_refused_and_the_model_never_called` |
 | D30 (not a numbered guard) | **added** in the merge and again in validation | the two tests named in heading 3 |
 | G1, G2, G9, G10 | unchanged | — |
 
 ## 6. Deviations
 
-1. **The real model is sent one batch call, not the M4 tool loop** (D36, 2026-11-10). The brief's B.2 says classify "runs the M4 bounded loop through the M4 guard pipeline and gateway". The measured cost of prompt reading on this CPU (about 20 tokens a second) made that unworkable: the first design measured 11.8 minutes, and the compact batch measured 7.1 (D32 to D34). The batch still goes through the gateway, so G11 and G3 apply; every model line goes through validation; and the M4 bad-mock cases that still apply are re-run against the batch path in `tests/test_batch_red_team.py`. The tool loop, the MCP server and the mocks stay, for CI and the red-team tests. D36 is in `docs/04-decisions.md`; its entry does not say who approved it, so it is listed in heading 9 for confirmation.
+1. **The real model is sent one batch call, not the M4 tool loop** (D36, 2026-11-10). The brief's B.2 says classify "runs the M4 bounded loop through the M4 guard pipeline and gateway". The measured cost of prompt reading on this CPU (about 20 tokens a second) made that unworkable: the first design measured 11.8 minutes, and the compact batch measured 7.1 (D32 to D34). The batch still goes through the gateway, so G11 and G3 apply; every model line goes through validation; and the M4 bad-mock cases that still apply are re-run against the batch path in `tests/test_batch_red_team.py`. The tool loop, the MCP server and the mocks stay, for CI and the red-team tests. D36 is in `docs/04-decisions.md`, confirmed by the architect in the PM's review of 2026-11-14; its entry now reads "from the architect".
 2. **`langchain-mcp-adapters` was not added.** The brief lists it; with D36 no code uses it.
 3. **An answer that cannot be parsed keeps the rule plan, with no retry** (D36 (4)). This replaces D24's whole-plan refusal for the real model. `tests/test_graph.py::test_an_unparseable_answer_keeps_the_rule_plan`.
 4. **The model's part is upgrade-only and limited to the D31 files** (D31, D32, both from the architect). Stated here because it narrows the brief's "the model classifies only the remaining files".
@@ -246,7 +257,7 @@ All four are on the docs/02 list and named in the brief; versions are pinned in 
 - **The real model changed nothing on either seed.** It wrote 6 lines per run, all category `Other` for `notice_01.txt` to `notice_06.txt`, and all six were refused as not upgrades (D31). So the plan is the rule plan, and the upgrade path has been exercised only by tests (`tests/test_graph.py::test_a_set_b_placement_and_a_set_a_upgrade_land`). The scorecards therefore show that the model does no harm on this fixture; they do not show that it adds anything.
 - **Set (b) is empty on both seeds** (0 files), so "an omitted (b) file goes to Needs your look" has never run against the real model.
 - **The 12 hostile-group category misses remain** (97.6%). The key says Needs your look for them; the rules file them as Documents, and the model did not upgrade them.
-- **The model's answer is not identical between runs of the same seed.** Seed 1729 gave 10 lines at 20:47 and 6 lines at 23:30, with the same 19,869 prompt characters but 6,942 and 7,047 prompt tokens. The per-run random marker token (D35) changes the prompt text between runs, which is the likely cause; it was not tested. Temperature 0 and a fixed seed do not make two runs identical while that token differs.
+- **The model's answer is not identical between runs of the same seed.** Seed 1729 gave 10 lines at 20:47 and 6 lines at 23:30, with the same 19,869 prompt characters but 6,942 and 7,047 prompt tokens. The per-run random marker token (D35) changes the prompt text between runs, which is the likely cause; it was not tested. Temperature 0 and a fixed seed do not make two runs identical while that token differs. D37 keeps it that way on purpose: the token stays random, and is journaled after the call returns so a run can still be replayed.
 - **Memory.** A fresh server's model runner peaked at 3.7 GB (20:47) and 3.85 GB (23:30). One server kept up across runs grew: 3.7 GB in its first run, 4.22 GB in its second, 4.56 GB at the start of its third. So on these measurements a fresh server per run avoids the growth; the cause was not investigated. **The product must not keep one Ollama server running across many runs without a check on its memory.** The peak sampler in `evals/resources.py` reports the runner's size at the moment available memory is lowest, which read 3.41 GB in the 23:30 run while the process's own peak counter read 3.85 GB afterwards, so the sampler under-reads.
 - **This PC is short of memory with a browser open.** The 23:30 run started with 4,072 MB available and the model took 3.21 GB of it. Earlier the same evening a low-memory condition stopped the server mid-benchmark.
 - **Nothing starts Ollama.** Neither the engine nor the eval runner does; the session-10 note that "the engine is to start Ollama itself" is not built. A run with no server stops with "the model could not be reached" and moves nothing.
@@ -257,11 +268,13 @@ All four are on the docs/02 list and named in the brief; versions are pinned in 
 
 ## 9. Open questions for the owner or the architect
 
-1. **D36**: please confirm it as written. It replaces the brief's tool loop for the real model and D24 for an unparseable answer.
-2. **D24 and D25, revisited with measured numbers as the brief asks.** Whole-plan refusals: 0 in every real run, and under D36 the real model can no longer cause one. Tokens: 7,329 and 7,545 per run against D25's 100,000. Should the token budget come down, and to what?
-3. **Is a model that changes nothing on the fixture acceptable for M5?** The pass marks are met, but by the rules. Should the fixture gain unflagged documents that are Important, so the upgrade path has something to find?
-4. **Should the engine start and stop Ollama per run?** The memory measurements argue for a fresh server, or at least a check, and nothing starts one today.
-5. **Should the per-run marker token be derived from the run id**, so two runs of one seed send the same prompt?
+All five were answered in the PM's review of 2026-11-14.
+
+1. **D36**: confirmed, from the architect. The docs/04 entry now says so.
+2. **D24 and D25, revisited with measured numbers.** Whole-plan refusals: 0 in every real run, and under D36 the real model can no longer cause one. Tokens: 7,329 and 7,545 per run here, and 7,114 in the owner's rerun, against D25's 100,000. **Answer: to be decided in the M6 and M7 briefs.** D25 is unchanged until then.
+3. **A model that changes nothing on the fixture, and whether the fixture should gain unflagged Important documents.** **Answer: to be decided in the M6 and M7 briefs.**
+4. **Should the engine start and stop Ollama per run?** **Answer: to be decided in the M6 and M7 briefs.** Nothing starts Ollama today (heading 8).
+5. **Should the per-run marker token be derived from the run id?** **Answer: no.** A token built from the run id can be guessed and forged by a file. The token stays random; for replay, the classify node journals it as `model_marker_token` only after the model call has returned. Recorded as D37, with two tests (heading 5).
 
 ## 10. Next step
 

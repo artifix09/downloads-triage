@@ -54,6 +54,7 @@ MODEL_BATCH_CAPPED = "model_batch_capped"
 MODEL_UNPARSED = "model_answer_unparsed"
 MODEL_NEAR_CTX = "model_context_near_limit"
 MODEL_DRAFT = "model_draft"
+MODEL_MARKER_TOKEN = "model_marker_token"
 
 
 @dataclass
@@ -157,6 +158,15 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
             _budget_spent(conn, run_id, g3.OUT_OF_TIME)
             return Classified(None, BUDGET, calls=1, stats=stats)
         return Classified(None, MODEL_IS_DOWN, calls=1, stats=stats)
+
+    # The marker token stays random (D35): one built from the run id could be
+    # guessed and forged by a file. For replay it is journaled, but only now,
+    # after the call has returned, so it is never written anywhere before the
+    # model has finished reading the prompt it guards (PM review of PR #6).
+    journal.append(
+        conn, run_id, actor="guard", event=MODEL_MARKER_TOKEN, rule_or_guard_id="D35",
+        output_=token,
+    )
 
     tokens = session.meter.tokens
     last = getattr(model, "last", None) or {}

@@ -18,7 +18,7 @@ import json
 
 import pytest
 
-from engine import graph, model_batch, store
+from engine import classify, graph, model_batch, store
 from graphkit import (
     FakeBatchModel,
     answer,
@@ -198,3 +198,44 @@ def test_the_markers_hold_on_the_fixture(data_dir, fresh_fixture):
         assert line.count(f"<<<{token}") == 1, line
         assert line.count(f"{token}>>>") == 1, line
     json.dumps(model.payloads[0])  # plain data, nothing else
+
+
+def _token_in(payload):
+    import re
+
+    (token,) = set(re.findall(r"<<<([0-9a-f]+)", payload[-1]["content"]))
+    return token
+
+
+def test_the_marker_token_is_journaled_only_after_the_call_returns(data_dir, root):
+    """PM review of PR #6, Q5: the token stays random, and is journaled for
+    replay only once the model call has returned."""
+    seen = {}
+
+    def reply(payload):
+        token = _token_in(payload)
+        seen["token"] = token
+        seen["during"] = [e for e in events(data_dir, RUN)
+                          if token in (e["output"] or "") or token in (e["input"] or "")]
+        return []
+
+    graph.start(data_dir, root, RUN, deps(FakeBatchModel(reply)))
+    assert seen["during"] == [], "the token was journaled before the call returned"
+    (event,) = events(data_dir, RUN, classify.MODEL_MARKER_TOKEN)
+    assert event["output"] == seen["token"]
+    assert event["rule_or_guard_id"] == "D35"
+    order = [e["event"] for e in events(data_dir, RUN)]
+    assert (order.index(classify.MODEL_BATCH_SENT)
+            < order.index(classify.MODEL_MARKER_TOKEN)
+            < order.index(classify.MODEL_DRAFT))
+
+
+def test_the_marker_token_differs_between_runs_of_the_same_folder(data_dir, root):
+    first, second = FakeBatchModel(), FakeBatchModel()
+    graph.start(data_dir, root, "run-a", deps(first))
+    graph.start(data_dir, root, "run-b", deps(second))
+    a, b = _token_in(first.payloads[0]), _token_in(second.payloads[0])
+    assert a != b
+    assert "run-a" not in a and "run-b" not in b
+    assert events(data_dir, "run-a", classify.MODEL_MARKER_TOKEN)[0]["output"] == a
+    assert events(data_dir, "run-b", classify.MODEL_MARKER_TOKEN)[0]["output"] == b
