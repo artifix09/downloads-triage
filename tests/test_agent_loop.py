@@ -76,7 +76,7 @@ def scripted(*replies):
             return remaining.pop(0)
         return gateway.Reply(done=True, usage=1)
 
-    return model
+    return agent_loop.mock_model(model)
 
 
 def ids(session):
@@ -308,6 +308,7 @@ def test_a_spent_budget_ends_the_round(session):
 def test_the_person_pressing_stop_ends_the_round(session):
     pressed = {"yet": False}
 
+    @agent_loop.mock_model
     def model(payload):
         pressed["yet"] = True
         return gateway.Reply(tool="read_rules", arguments={}, usage=1)
@@ -354,6 +355,7 @@ def test_a_model_that_is_down_is_retried_once_and_then_the_round_stops(session):
     tries = {"count": 0}
     waits = []
 
+    @agent_loop.mock_model
     def broken(payload):
         tries["count"] += 1
         raise ConnectionError("ollama is not running")
@@ -374,6 +376,7 @@ def test_a_model_that_is_down_is_retried_once_and_then_the_round_stops(session):
 def test_a_model_that_recovers_on_the_retry_carries_on(session):
     tries = {"count": 0}
 
+    @agent_loop.mock_model
     def flaky(payload):
         tries["count"] += 1
         if tries["count"] == 1:

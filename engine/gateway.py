@@ -76,10 +76,15 @@ class Reply:
     done: bool = False
 
 
-def ask(session, payload, *, model, endpoint=LOCAL_ENDPOINT, sleep=None):
-    """Put one payload to a model. Returns its `Reply`."""
+def ask(session, payload, *, model, endpoint=LOCAL_ENDPOINT, sleep=None, outbound_chars=None):
+    """Put one payload to a model. Returns its `Reply`.
+
+    `outbound_chars` is G11's size limit for this payload. Only the mock-only
+    tool loop passes one (D38 addendum); left out, G11 uses the policy's
+    `outbound_chars`, which is the real model's limit."""
     g11.require_outbound(
-        session.conn, session.run_id, endpoint, payload, policy_=session.policy
+        session.conn, session.run_id, endpoint, payload, policy_=session.policy,
+        limit=outbound_chars,
     )
 
     sleep = sleep if sleep is not None else time.sleep

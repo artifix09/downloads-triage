@@ -54,6 +54,31 @@ STOPPED = "the person pressed Stop"
 MODEL_IS_DOWN = "the model could not be reached"
 FINISHED = "the model had nothing more to ask for"
 
+# D38 addendum: the tool loop is for the CI mock models only (D36). It runs
+# with G11's larger tool-loop limit, so it must never run a real model.
+NOT_A_MOCK = "tool_loop_refused"
+NOT_A_MOCK_REASON = "the tool loop runs only the mock models; this model is not one (D38)"
+
+
+def mock_model(model):
+    """Declare a callable a mock model, so the tool loop will run it."""
+    model.is_mock = True
+    return model
+
+
+def is_mock(model):
+    """May the tool loop run this model?
+
+    Only a model declared a mock. Anything else is refused by default, so a
+    real model added later cannot reach the loop by accident. The local
+    model's class is refused even if something marked it, because the mark
+    is how a mock says what it is, not a way to make a real model one."""
+    from engine import ollama_transport
+
+    if isinstance(model, ollama_transport.OllamaModel):
+        return False
+    return getattr(model, "is_mock", False) is True
+
 STOP_REASONS = (PROPOSED, REFUSED_TWICE, BUDGET, STOPPED, MODEL_IS_DOWN, FINISHED)
 
 # docs/03: guards refuse the plan twice in one round and the round is over.
@@ -99,6 +124,16 @@ def run_round(
     refusals = []
     plan_refusals = 0
 
+    if not is_mock(model):
+        # Before the round starts and before anything is put to the model.
+        journal.append(
+            session.conn, session.run_id, actor="guard", event=NOT_A_MOCK,
+            rule_or_guard_id="D38", input_=type(model).__name__,
+            output_=NOT_A_MOCK_REASON,
+        )
+        return Outcome(stop_reason=NOT_A_MOCK_REASON, transcript=transcript,
+                       spend=session.meter.summary())
+
     journal.append(
         session.conn,
         session.run_id,
@@ -130,7 +165,8 @@ def run_round(
 
         try:
             reply = gateway.ask(
-                session, transcript, model=model, endpoint=endpoint, sleep=sleep
+                session, transcript, model=model, endpoint=endpoint, sleep=sleep,
+                outbound_chars=session.policy.tool_loop_outbound_chars,
             )
         except gateway.ModelDown:
             return finish(MODEL_IS_DOWN)

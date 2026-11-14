@@ -341,7 +341,7 @@ def test_the_prompt_version_and_model_digest_open_every_run(data_dir, root):
     assert prompts.CLASSIFY.sha256[:12] in header["output"]
     assert "fake-batch" in header["output"]
     assert "fake-digest" in header["output"]
-    assert "policy-2" in header["output"]
+    assert "policy-3" in header["output"]
 
 
 def test_the_journal_chain_holds_after_a_whole_run(data_dir, root):

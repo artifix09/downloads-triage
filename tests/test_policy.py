@@ -40,10 +40,47 @@ def test_the_cloud_model_is_off_by_default():
     assert policy.DEFAULT.cloud_model_enabled is False
 
 
-def test_the_token_budget_is_a_positive_number():
-    """G3 asks for a token budget per run without naming it. See the module
-    docstring in engine/policy.py for where this number comes from."""
-    assert policy.DEFAULT.tokens > 0
+def test_the_token_budget_is_d38s_12000():
+    """D38 (2026-11-14, from the architect): G3's token budget comes down from
+    D25's 100,000 to 12,000 per run, because measured real runs used 7,114 to
+    7,545 and D34 caps a correct run at 8,500 + 1,024."""
+    assert policy.DEFAULT.tokens == 12_000
+
+
+def test_the_token_budget_covers_the_largest_correct_run():
+    """D38's reason, as arithmetic: D34's prompt cap plus the answer limit
+    must fit, or a correct run could be stopped by G3."""
+    from engine import ollama_transport
+
+    largest = policy.DEFAULT.model_prompt_tokens + ollama_transport.NUM_PREDICT
+    assert largest <= policy.DEFAULT.tokens
+
+
+def test_g11s_outbound_limit_follows_d38():
+    """The owner's answer at the M6 plan (2026-11-14): G11's payload limit stays
+    tied to the token budget, four characters to a token, so 48,000."""
+    assert policy.DEFAULT.outbound_chars == 12_000 * 4
+    assert policy.DEFAULT.outbound_chars == policy.DEFAULT.tokens * 4
+
+
+def test_the_largest_batch_d34_allows_still_passes_g11():
+    """A batch at D34's cap, measured the way D34's cap measures it, is under
+    G11's limit; one character over the limit is refused."""
+    from engine import model_batch
+    from engine.guards import g11
+
+    chars_at_cap = int(policy.DEFAULT.model_prompt_tokens / model_batch.TOKENS_PER_CHAR)
+    assert model_batch.estimate_tokens("x" * chars_at_cap) <= policy.DEFAULT.model_prompt_tokens
+
+    at_cap = [{"role": "system", "content": "s"}, {"role": "user", "content": "x" * chars_at_cap}]
+    assert g11.check_outbound(at_cap) == ()
+
+    limit = policy.DEFAULT.outbound_chars
+    # "system", "s", "user" and the content are all strings G11 counts.
+    over = [{"role": "user", "content": "x" * (limit + 1 - len("user"))}]
+    assert g11.check_outbound(over), "48,001 characters must be refused"
+    under = [{"role": "user", "content": "x" * (limit - len("user"))}]
+    assert g11.check_outbound(under) == ()
 
 
 def test_the_scan_limits_are_not_a_second_copy():
@@ -65,6 +102,11 @@ def test_a_policy_carries_a_version():
     judged the run."""
     assert policy.DEFAULT.version
     assert policy.DEFAULT.version == policy.VERSION
+
+
+def test_d38_bumped_the_policy_version():
+    """policy.py's own rule: a changed default bumps the version."""
+    assert policy.VERSION == "policy-3"
 
 
 def test_a_changed_policy_keeps_the_other_numbers():
