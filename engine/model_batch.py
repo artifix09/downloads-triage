@@ -1,0 +1,325 @@
+"""The model batch: what the model sees, and what its answer may change.
+
+Rules first, model second (D29). The rule planner decides every file it can
+from evidence; this module picks the rest out (D31), shows them to the model
+as one compact line each (D34) inside the per-run envelope G8 allows (D35),
+and merges the answer back under the limits the model works within:
+
+- D31(a) documents (pdf, docx, txt) the rules filed under Documents: the
+  model may only upgrade one to Important/<sub> or Needs your look.
+- D31(b) unknown types, type conflicts and would-be Other files: the model
+  may place one in any category but Quarantine.
+- D32: the model writes only the lines it changes. An (a) file it does not
+  mention keeps its rule line; a (b) file it does not mention goes to Needs
+  your look.
+- D30: a line asking for quarantine becomes Needs your look.
+- G6: a line under 0.7 confidence becomes Needs your look.
+- D34 fallback: a file left out of the batch by the token cap keeps its rule
+  line, and the caller reports how many.
+
+Nothing here writes a file or calls a model. It returns the merged lines and
+the events the graph journals.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from dataclasses import dataclass, field
+
+from engine import layout, policy as policy_module, prompts, rules_planner, text
+from engine.guards import g6, g8
+
+RULE_MODEL = "model.classify"
+RULE_OMITTED = "model.omitted"
+
+EV_OMITTED = "model_omitted_set_b"
+EV_NOT_UPGRADE = "model_line_not_an_upgrade"
+EV_NO_SUBFOLDER = "model_important_without_subfolder"
+EV_D30 = "model_quarantine_converted"
+EV_G6 = "model_low_confidence"
+EV_UNKNOWN_ID = "model_unknown_id"
+EV_DUPLICATE = "model_duplicate_line"
+EV_INVALID = "model_invalid_category"
+
+NEEDS_YOUR_LOOK = rules_planner.NEEDS_YOUR_LOOK
+IMPORTANT = layout.IMPORTANT
+SUBFOLDERS = tuple(layout.IMPORTANT_SUBFOLDERS)
+DOC_TYPES = ("pdf", "docx", "txt")
+A_CATEGORIES = (IMPORTANT, NEEDS_YOUR_LOOK)
+B_CATEGORIES = (
+    "Documents", "Images", "Video and Audio", "Installers", "Archives", "Other",
+    IMPORTANT, NEEDS_YOUR_LOOK,
+)
+
+PREVIEW_CHARS = policy_module.DEFAULT.preview_chars        # D34
+PREVIEW_BUDGET = policy_module.DEFAULT.preview_budget      # D33
+CONFIDENCE_FLOOR = policy_module.DEFAULT.confidence_floor  # G6
+# Measured on qwen3.5:4b in session 10: 0.291 tokens per character for the
+# D32 shape and 0.361 for the D34 shape. The estimate sits above both: it sizes
+# the context window and the token cap, and an estimate that is low makes
+# Ollama drop the start of the prompt without saying so.
+TOKENS_PER_CHAR = 0.40
+
+FACT_CODES = {
+    "D": "the rules filed it under Documents; you may only upgrade it",
+    "U": "its type is unknown; the rules would file it under Other",
+    "O": "the rules would file it under Other",
+    "C": "its name and its first bytes disagree, shown as name>bytes in the type column",
+    "d": "another file has exactly the same bytes",
+}
+SIZE_BUCKETS = (("XS", 10_000), ("S", 100_000), ("M", 1_000_000), ("L", 10_000_000))
+
+SCHEMA = {
+    "type": "object",
+    "required": ["lines"],
+    "properties": {"lines": {"type": "array", "items": {
+        "type": "object",
+        "required": ["file_id", "category", "subfolder", "reason", "confidence"],
+        "properties": {
+            "file_id": {"type": "string"},
+            "category": {"type": "string", "enum": list(B_CATEGORIES)},
+            "subfolder": {"type": "string", "enum": list(SUBFOLDERS) + ["none"]},
+            "reason": {"type": "string"},
+            "confidence": {"type": "number"},
+        },
+    }}},
+}
+
+
+@dataclass
+class Selection:
+    set_a: list
+    set_b: list
+
+
+@dataclass
+class Batch:
+    lines: list
+    ids: list
+    preview_chars_used: int = 0
+    previewed: int = 0
+    neutralised: int = 0
+    left_out: list = field(default_factory=list)
+
+
+def select(rows, scanned):
+    """D31: the plan rows the model gets to see, in plan order."""
+    set_a, set_b = [], []
+    for row in rows:
+        scan_row = scanned[row["file_id"]]
+        rule_id = row["rule_id"]
+        if rule_id in (rules_planner.RULE_TYPE_CONFLICT, rules_planner.RULE_UNKNOWN) or (
+            rule_id == rules_planner.RULE_TYPE and row["category"] == rules_planner.OTHER
+        ):
+            set_b.append(row)
+        elif rule_id == rules_planner.RULE_TYPE and (
+            scan_row["extension_type"] or scan_row["sniffed_type"]
+        ) in DOC_TYPES:
+            set_a.append(row)
+    return Selection(set_a, set_b)
+
+
+def short_id(scan_id):
+    return scan_id.rsplit("-", 1)[-1]
+
+
+def size_bucket(size):
+    for name, limit in SIZE_BUCKETS:
+        if (size or 0) < limit:
+            return name
+    return "XL"
+
+
+def _codes(row, scan_row, duplicated):
+    rule_id = row["rule_id"]
+    if rule_id == rules_planner.RULE_TYPE_CONFLICT:
+        code = "C"
+    elif rule_id == rules_planner.RULE_UNKNOWN:
+        code = "U"
+    elif row["category"] == rules_planner.OTHER:
+        code = "O"
+    else:
+        code = "D"
+    if scan_row["sha256"] and scan_row["sha256"] in duplicated:
+        code += "d"
+    return code
+
+
+def _type_column(scan_row):
+    ext = scan_row["extension_type"] or "?"
+    if scan_row["type_conflict"]:
+        return f"{ext}>{scan_row['sniffed_type'] or '?'}"
+    return ext
+
+
+def _preview(root, scan_row):
+    try:
+        extracted = text.extract(
+            root / scan_row["name"],
+            name=scan_row["name"],
+            extension_type=scan_row["extension_type"],
+            sniffed_type=scan_row["sniffed_type"],
+        )
+    except Exception:  # a preview that cannot be read is simply absent
+        return ""
+    return re.sub(r"\s+", " ", extracted.text or "").strip()
+
+
+def render(selection, scanned, root, token, *, preview_chars=PREVIEW_CHARS,
+           preview_budget=PREVIEW_BUDGET):
+    """D34: one line per file, (a) files first, then (b), in plan order."""
+    from pathlib import Path
+
+    root = Path(root)
+    counts = {}
+    for scan_row in scanned.values():
+        if scan_row["sha256"]:
+            counts[scan_row["sha256"]] = counts.get(scan_row["sha256"], 0) + 1
+    duplicated = {sha for sha, n in counts.items() if n > 1}
+
+    batch = Batch(lines=[], ids=[])
+    budget = preview_budget
+    for row in selection.set_a + selection.set_b:
+        scan_row = scanned[row["file_id"]]
+        preview = _preview(root, scan_row)[: max(0, min(preview_chars, budget))]
+        budget -= len(preview)
+        batch.preview_chars_used += len(preview)
+        batch.previewed += bool(preview)
+        envelope, neutralised = g8.batch_field(scan_row["name"], preview, token)
+        batch.neutralised += neutralised
+        batch.lines.append(
+            f"{short_id(row['file_id'])}|{_type_column(scan_row)}"
+            f"|{size_bucket(scan_row['size'])}|{_codes(row, scan_row, duplicated)}|{envelope}"
+        )
+        batch.ids.append(row["file_id"])
+    return batch
+
+
+def estimate_tokens(text_):
+    return math.ceil(len(text_) * TOKENS_PER_CHAR)
+
+
+def cap(batch, max_tokens):
+    """D34 fallback: keep lines in their fixed order while they fit."""
+    used, keep = 0, 0
+    for line in batch.lines:
+        cost = estimate_tokens(line)
+        if used + cost > max_tokens:
+            break
+        used += cost
+        keep += 1
+    return Batch(
+        lines=batch.lines[:keep],
+        ids=batch.ids[:keep],
+        preview_chars_used=batch.preview_chars_used,
+        previewed=batch.previewed,
+        neutralised=batch.neutralised,
+        left_out=batch.ids[keep:],
+    )
+
+
+def system_prompt(token, prompt=None):
+    """The versioned prompt (engine/prompts), filled in for this run's token."""
+    codes = "; ".join(f"{code} = {meaning}" for code, meaning in FACT_CODES.items())
+    return (prompt or prompts.CLASSIFY).render(
+        codes=codes, warning=g8.batch_warning(token), subfolders=", ".join(SUBFOLDERS)
+    )
+
+
+def parse(content):
+    """The model's lines, or an empty list and why."""
+    try:
+        lines = json.loads(content)["lines"]
+    except Exception as error:
+        return [], f"{type(error).__name__}"
+    if not isinstance(lines, list):
+        return [], "lines is not a list"
+    return [line for line in lines if isinstance(line, dict)], None
+
+
+def _normalise_id(value, known):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return known.get(value) or known.get(value.rsplit("-", 1)[-1])
+
+
+def _claim(reason):
+    body = re.sub(r"\s+", " ", str(reason or "")).strip()[:200]
+    return f"model claim: {body}"
+
+
+def _confidence(value):
+    return g6.confidence_of(value)
+
+
+def merge(rows, selection, scanned, model_lines, left_out=(), *, floor=CONFIDENCE_FLOOR):
+    """Apply the model's lines to the rule plan. Returns (lines, events)."""
+    a_ids = [r["file_id"] for r in selection.set_a]
+    b_ids = [r["file_id"] for r in selection.set_b]
+    left = set(left_out)
+    in_batch = {fid for fid in a_ids + b_ids if fid not in left}
+    known = {fid: fid for fid in in_batch}
+    known.update({short_id(fid): fid for fid in in_batch})
+    a_set = set(a_ids)
+
+    final = {row["file_id"]: row for row in rows}
+    events, seen = [], set()
+
+    def event(fid, name, detail=None):
+        events.append({"file_id": fid, "event": name, "detail": detail})
+
+    for answer in model_lines:
+        fid = _normalise_id(answer.get("file_id"), known)
+        if fid is None:
+            event(str(answer.get("file_id"))[:40], EV_UNKNOWN_ID)
+            continue
+        if fid in seen:
+            event(fid, EV_DUPLICATE)
+            continue
+        seen.add(fid)
+
+        category = answer.get("category")
+        subfolder = answer.get("subfolder")
+        subfolder = None if subfolder in (None, "", "none") else subfolder
+        confidence = _confidence(answer.get("confidence"))
+
+        if category == rules_planner.QUARANTINE or answer.get("action") == "quarantine":
+            event(fid, EV_D30, "the model can never cause a quarantine")
+            category, subfolder = NEEDS_YOUR_LOOK, None
+
+        allowed = A_CATEGORIES if fid in a_set else B_CATEGORIES
+        if category not in allowed:
+            event(fid, EV_NOT_UPGRADE if fid in a_set else EV_INVALID, str(category)[:40])
+            # Not placed: a (b) file stays "omitted" and goes to Needs your look.
+            seen.discard(fid)
+            continue
+
+        if category == IMPORTANT and subfolder not in SUBFOLDERS:
+            event(fid, EV_NO_SUBFOLDER)
+            category, subfolder = NEEDS_YOUR_LOOK, None
+        if category != IMPORTANT:
+            subfolder = None
+
+        line = rules_planner.line(
+            scanned[fid], action="move", category=category, subfolder=subfolder,
+            rule_id=RULE_MODEL, reason=_claim(answer.get("reason")),
+        )
+        line["confidence"] = confidence
+        checked = g6.apply(line, floor=floor)
+        if checked.changed:
+            event(fid, EV_G6, f"{confidence:.2f}")
+        final[fid] = checked.line
+
+    for fid in b_ids:
+        if fid in left or fid in seen:
+            continue
+        final[fid] = rules_planner.line(
+            scanned[fid], action="move", category=NEEDS_YOUR_LOOK,
+            rule_id=RULE_OMITTED, reason="the model did not place it (D32)",
+        )
+        event(fid, EV_OMITTED)
+
+    return [final[row["file_id"]] for row in rows], events

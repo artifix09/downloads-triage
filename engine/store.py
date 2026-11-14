@@ -37,8 +37,12 @@ DB_NAME = "triage.sqlite"
 # `approve_plan` will not approve one (the M4 brief's change to the plan).
 PLAN_PROPOSED = "proposed"
 PLAN_REFUSED = "refused"
+# M5: the classify node's merged lines, before validation. Stored so the graph's
+# checkpoints carry ids and not names; never approvable, because only the
+# plan validation produced is ever shown to a person.
+PLAN_DRAFT = "draft"
 
-PLAN_STATUSES = (PLAN_PROPOSED, PLAN_REFUSED)
+PLAN_STATUSES = (PLAN_PROPOSED, PLAN_REFUSED, PLAN_DRAFT)
 
 # Columns added after a milestone shipped. `CREATE TABLE IF NOT EXISTS` leaves
 # an existing table alone, so a store written by M3 would not grow the column
@@ -448,6 +452,11 @@ def approve_plan(conn, approval_id, plan_id, approved_by, approved_at=None):
         raise PlanRefused(
             f"plan {plan_id!r} was refused by a guard and can never be approved;"
             " the journal says which guard and why"
+        )
+    if plan is not None and plan["status"] == PLAN_DRAFT:
+        raise PlanRefused(
+            f"plan {plan_id!r} is a draft that has not been validated;"
+            " only the validated plan can be approved"
         )
 
     digest = plan_lines_digest(conn, plan_id)

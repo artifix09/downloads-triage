@@ -31,8 +31,9 @@ App: tauri 2, react, typescript.
 Anything else needs approval. Record it in docs/04-decisions.md.
 
 ## Model
-- Default: Qwen3.5 4B on Ollama, local and free.
-- Hard scans: Qwen3-VL 8B, only on machines with 16 GB of RAM or a 6 GB GPU.
-- Low-end machines: Qwen3.5 2B or rule-only mode.
+- Default: Qwen3.5 4B on Ollama (tag `qwen3.5:4b`, 3.32 GB), local and free.
+- Hard scans: Qwen3-VL 8B (tag `qwen3-vl:8b`, 6.19 GB), only on machines with 16 GB of RAM or a 6 GB GPU.
+- Low-end machines: Qwen3.5 2B (tag `qwen3.5:2b`, 2.68 GB) or rule-only mode.
+- Tags and sizes checked against registry.ollama.ai on 2026-11-03 (M5, step B.1).
 - Optional: a paid cloud API through the model gateway.
 - Never: the free Gemini tier with real files. Its terms allow training on the data and human review.

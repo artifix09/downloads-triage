@@ -31,6 +31,8 @@ States: scan, classify, plan, await approval, apply, done, undo.
 Stop conditions: the plan is approved and applied; the person cancels; any budget is hit; guards refuse the plan twice in one round; three executor failures in a row; the person presses Stop.
 The edit and replan loop runs at most 3 rounds per run.
 
+The classify node and the real model (D36, from M5): the real model is sent one batch call (engine/model_batch.py, engine/classify.py) through the model gateway, not the tool loop, so the 40 tool calls and the propose_plan limit apply only to the tool loop, which stays for the mock models and the red-team tests. G11 judges the batch call, and G3's time and token budgets are checked before it and after it; a failed call is retried once only if time is left. An answer that cannot be parsed is journaled with no retry, and the rule plan stands, with D31(b) files in Needs your look; this replaces D24's whole-plan refusal for the real model. The validate node (engine/validate.py) then runs D30, G6, G4 (with a check that the plan has exactly one line per scanned file), G5 and G7 on the merged plan, and journals every change under its guard id. The approve node is a LangGraph interrupt on a SQLite checkpointer in the store's folder; G7 adds a second one, and the plan's digest is checked again on resume. G6 is engine/guards/g6.py and G7 is engine/guards/g7.py; "2 GB" is read as 2,000,000,000 bytes. G8's per-run marker token is random and never derived from the run id; it is journaled as `model_marker_token` only after the model call has returned, so a run can be replayed (D37).
+
 | Failure | Response |
 |---------|----------|
 | Model down | Retry once after 5 seconds, then stop. Nothing has changed |

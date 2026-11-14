@@ -177,7 +177,19 @@ def test_every_planned_file_was_moved(oracle_run):
     """Undo fidelity would read 100% if apply had never moved anything, so
     this is the test that stops the headline number flattering us."""
     expected = len(oracle_run["rows"]) - len(_expected_refusals(oracle_run))
-    assert len(oracle_run["apply"]["done"]) == expected
+    # This failed once, order-dependently, on 2026-11-08, and the numbers were
+    # lost. If it comes back, the message says which lines did not move and why.
+    summary = oracle_run["apply"]
+    not_done = [
+        (bucket, r.path_before, r.reason, r.guard_id, r.note)
+        for bucket in ("failed", "refused", "skipped")
+        for r in summary.get(bucket, [])
+        if not isinstance(r, str)
+    ]
+    assert len(summary["done"]) == expected, (
+        f"done {len(summary['done'])} of {expected}; halted:"
+        f" {summary['halted']!r} {summary['halt_reason']!r}; not done: {not_done}"
+    )
     assert expected > 480
 
 

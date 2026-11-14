@@ -8,6 +8,8 @@
                                --run <id> --plan <id>
     python -m evals.cli mock   --data <folder> --root <fixture>
                                --run <id> --plan <id>
+    python -m evals.cli model  --data <folder> --root <fixture> --run <id>
+                               [--model qwen3.5:4b] [--mock]
     python -m evals.cli apply --data <folder> --root <fixture> --run <id> --plan <id>
     python -m evals.cli undo  --data <folder> --root <fixture> --run <id>
     python -m evals.cli recover --data <folder> --root <fixture> --run <id>
@@ -23,6 +25,14 @@ All three store a plan of scan ids and approve it, so `apply`, `undo` and
 scorecard has to equal the rule-only one, which is what says the tool and
 guard path loses nothing.
 
+`model` (M5) runs the whole LangGraph graph: scan, classify, validate, the
+approval interrupt, apply. With the local model it is D36's one batch call to
+Ollama on this PC; with `--mock` it is the M4 good mock through the tool loop,
+which is how CI runs the graph. The eval runner answers the approval, and G7's
+second confirmation if one is asked for, and says so. It prints the run's
+time, peak memory, model calls, tokens and whole-plan refusals; the plan it
+leaves applied is `<run>-plan`, for `undo` and `score --mode model`.
+
 `build` refuses any target that is not safe and empty, so pointing it at a real
 folder by accident fails loudly rather than writing 500 files into it.
 """
@@ -37,8 +47,11 @@ from pathlib import Path
 from engine import (
     agent_loop,
     flagging,
+    graph as graph_module,
     journal,
+    ollama_transport,
     rules_planner,
+    safe_root,
     scan as scan_module,
     store,
     toolcalls,
@@ -391,6 +404,82 @@ def cmd_mock(args):
     return 0
 
 
+def cmd_model(args):
+    """M5: the graph, end to end, with the local model or the good mock."""
+    import time
+
+    from evals import resources
+
+    root = safe_root.require_temp_root(args.root)
+    safe_root.refuse_user_folder(root)
+
+    if args.mock:
+        classifier = graph_module.ToolLoopClassifier(
+            lambda conn, run_id, root_: mock_models.good_mock(conn, run_id, root_),
+            name="good-mock",
+        )
+        model = None
+    else:
+        model = ollama_transport.OllamaModel(args.model, timeout=args.timeout)
+        classifier = graph_module.BatchClassifier(
+            model, name=args.model, digest=ollama_transport.model_digest(args.model)
+        )
+    deps = graph_module.Deps(classifier=classifier)
+
+    started = time.perf_counter()
+    with resources.PeakMemory() as memory:
+        status = graph_module.start(args.data, root, args.run, deps)
+        answers = []
+        while status.waiting_for in (graph_module.WAITING_APPROVAL, graph_module.WAITING_G7):
+            answer = (graph_module.APPROVE if status.waiting_for == graph_module.WAITING_APPROVAL
+                      else graph_module.CONFIRM)
+            answers.append(answer)
+            status = graph_module.resume(args.data, args.run, deps, answer, by="the eval runner")
+    seconds = time.perf_counter() - started
+
+    conn = store.connect(args.data)
+    refused = sum(
+        1 for plan_id in store.plan_ids_for_run(conn, args.run)
+        if store.get_plan(conn, plan_id)["status"] == store.PLAN_REFUSED
+    )
+    asked = len(journal.entries(conn, args.run, event="model_asked"))
+    conn.close()
+
+    state = status.state
+    report = {
+        "run": args.run,
+        "classifier": classifier.kind,
+        "model": classifier.name,
+        "digest": classifier.digest,
+        "status": state.get("status"),
+        "stop_reason": state.get("stop_reason"),
+        "plan": state.get("plan_id"),
+        "answers": answers,
+        "seconds": round(seconds, 1),
+        "peak_ram_drop_gb": memory.drop_gb,
+        "top_processes_at_peak": memory.top,
+        "model_calls": asked,
+        "tokens": state.get("tokens"),
+        "whole_plan_refusals": refused,
+        "classify": state.get("classify_stats"),
+        "g7": state.get("g7"),
+        "applied": state.get("applied"),
+    }
+    print(f"status   : {report['status']} ({report['stop_reason'] or 'no stop reason'})")
+    print(f"plan     : {report['plan']}")
+    print(f"answers  : {', '.join(answers) or 'none'} (by the eval runner)")
+    print(f"time     : {report['seconds']} s, budget {deps.policy.run_seconds} s")
+    print(f"peak RAM : available memory fell by {memory.drop_gb} GB")
+    for name, pid, ws, peak in memory.top[:2]:
+        print(f"  at peak: {name} ({pid}) {ws} GB, peak {peak} GB")
+    print(f"model    : {asked} call(s), {report['tokens']} token(s) reported")
+    print(f"refusals : {refused} whole plan(s) refused")
+    # One line, for the milestone report. Printed rather than written: the
+    # eval runner is not one of the files allowed to write (test_write_boundary).
+    print("report   : " + json.dumps(report))
+    return 0 if report["status"] == graph_module.APPLIED else 3
+
+
 def _summarise_apply(summary):
     print(f"done     : {len(summary['done'])}")
     print(f"skipped  : {len(summary['skipped'])}")
@@ -522,6 +611,18 @@ def main(argv=None):
     mock_parser.add_argument("--run", default="run-1")
     mock_parser.add_argument("--plan", default="plan-1")
     mock_parser.set_defaults(func=cmd_mock)
+
+    model_parser = sub.add_parser(
+        "model", help="run the M5 graph with the local model (or --mock) and approve"
+    )
+    model_parser.add_argument("--data", required=True)
+    model_parser.add_argument("--root", required=True)
+    model_parser.add_argument("--run", default="run-1")
+    model_parser.add_argument("--model", default="qwen3.5:4b")
+    model_parser.add_argument("--timeout", type=float, default=600.0)
+    model_parser.add_argument("--mock", action="store_true",
+                              help="the M4 good mock through the tool loop, as CI runs it")
+    model_parser.set_defaults(func=cmd_model)
 
     score_parser = sub.add_parser(
         "score",
