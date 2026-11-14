@@ -37,9 +37,11 @@ The classify node and the real model (D36, from M5): the real model is sent one 
 |---------|----------|
 | Model down | Retry once after 5 seconds, then stop. Nothing has changed |
 | Malformed tool call | Refused by G4, counts toward the budget |
-| Locked file | Skipped and listed |
+| Locked file | Skipped and listed. In the scan (M6): a file another program holds open is not stored, journaled as `file_skipped` with "in use, skipped", and listed in `scan_finished`; any other unreadable file is skipped as "unreadable: <error>". The executor's M2 handling is unchanged |
 | Disk full | Halt and offer Undo |
 | Crash mid-apply | On the next start, read the journal and offer Finish or Undo |
+
+The download source (M6): the scanner reads each file's `Zone.Identifier` stream read-only (engine/zone.py, at most 8 KB) and keeps only the host name from `HostUrl`, or `ReferrerUrl` when that has none; never the full URL, which can carry personal tokens. A missing or malformed stream is normal and gives no host. A host that is not a plain ASCII host name is refused under G8, journaled as `download_source_refused` with nothing from the stream. The host is a harness fact: fact code `s` in the D34 line, with the host itself inside the file's G8 envelope (`name :: from <host> :: preview`), and a `download` line in "why". It changes no rule and not the important floor. The classify prompt that describes it is `classify-v2`.
 
 ## Journal (append-only, one per run)
 Fields: run id, entry number, time, actor (person, agent, guard or executor), event type, input, output (previews stored as a hash, not text), rule or guard id, path before, path after, file hash, approval id, previous entry hash.

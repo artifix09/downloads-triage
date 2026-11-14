@@ -68,6 +68,7 @@ FACT_CODES = {
     "O": "the rules would file it under Other",
     "C": "its name and its first bytes disagree, shown as name>bytes in the type column",
     "d": "another file has exactly the same bytes",
+    "s": "the download host is known; it is shown after the name, inside the markers",
 }
 SIZE_BUCKETS = (("XS", 10_000), ("S", 100_000), ("M", 1_000_000), ("L", 10_000_000))
 
@@ -144,6 +145,8 @@ def _codes(row, scan_row, duplicated):
         code = "D"
     if scan_row["sha256"] and scan_row["sha256"] in duplicated:
         code += "d"
+    if scan_row["download_source"]:
+        code += "s"
     return code
 
 
@@ -187,7 +190,9 @@ def render(selection, scanned, root, token, *, preview_chars=PREVIEW_CHARS,
         budget -= len(preview)
         batch.preview_chars_used += len(preview)
         batch.previewed += bool(preview)
-        envelope, neutralised = g8.batch_field(scan_row["name"], preview, token)
+        envelope, neutralised = g8.batch_field(
+            scan_row["name"], preview, token, source=scan_row["download_source"]
+        )
         batch.neutralised += neutralised
         batch.lines.append(
             f"{short_id(row['file_id'])}|{_type_column(scan_row)}"

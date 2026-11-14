@@ -319,7 +319,7 @@ def test_every_recorded_fact_about_a_file(conn, root):
     assert row["sha256"] == hashing.sha256_of_file(path)
     assert row["created_at"] is not None
     assert row["modified_at"] is not None
-    assert row["download_source"] is None, "empty until M6"
+    assert row["download_source"] is None, "no Zone.Identifier stream, so no host (M6 B.3)"
 
 
 def test_a_renamed_executable_is_recorded_as_a_conflict(conn, root):
@@ -474,3 +474,111 @@ def test_the_whole_fixture_scans(conn, pristine_fixture):
     assert summary["capped"] is False
     assert summary["pages"] == (len(created) + 199) // 200
     assert sorted(names(conn)) == sorted(created)
+
+
+# M6 B.2: locked files. "The scanner and the hasher skip a file another program
+# holds open, and list it as 'in use, skipped'." Before M6 a file locked against
+# reading raised out of the hasher and stopped the whole scan.
+
+
+ON_WINDOWS = __import__("platform").system() == "Windows"
+
+
+def _hold_open_sharing_nothing(path):
+    """Open the file the way Office does: read access, share mode 0, so no
+    other program may open it to read. Returns a handle to close.
+
+    A Python `open(path, "rb")` would not do: Python opens with read and
+    write sharing, so the scanner could still read the file."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    generic_read, open_existing, share_none = 0x80000000, 3, 0
+    handle = kernel32.CreateFileW(str(path), generic_read, share_none, None,
+                                  open_existing, 0, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return lambda: kernel32.CloseHandle(handle)
+
+
+def _lock_the_bytes(path):
+    """A byte-range lock over the whole file (Windows error 33 on read)."""
+    import msvcrt
+
+    handle = open(path, "rb")
+    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, max(1, path.stat().st_size))
+
+    def release():
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, max(1, path.stat().st_size))
+        handle.close()
+
+    return release
+
+
+@pytest.mark.skipif(not ON_WINDOWS, reason="only Windows lets one program lock a file against another's reads")
+@pytest.mark.parametrize("hold", [_hold_open_sharing_nothing, _lock_the_bytes],
+                         ids=["open-sharing-nothing", "byte-range-lock"])
+def test_a_file_another_program_holds_open_is_skipped_as_in_use(conn, root, hold):
+    from engine import journal
+
+    locked = write(root, "budget.xlsx", payload=b"PK\x03\x04 a workbook someone has open")
+    write(root, "notes.txt", payload=b"free to read")
+    before = locked.read_bytes()
+
+    release = hold(locked)
+    try:
+        summary = run_scan(conn, root)
+    finally:
+        release()
+
+    assert names(conn) == ["notes.txt"], "the rest of the scan completes"
+    assert summary["skipped"] == [{"name": "budget.xlsx", "reason": scan.IN_USE}]
+    (entry,) = journal.entries(conn, RUN, event=scan.FILE_SKIPPED)
+    assert entry["input"] == "budget.xlsx"
+    assert entry["output"] == scan.IN_USE == "in use, skipped"
+    assert entry["rule_or_guard_id"] == "scan.skip"
+    (finished,) = journal.entries(conn, RUN, event=scan.SCAN_FINISHED)
+    assert "1 skipped" in finished["output"]
+    assert locked.read_bytes() == before, "the scanner only ever read it"
+
+
+def test_a_file_that_cannot_be_read_for_another_reason_is_skipped_with_that_reason(
+        conn, root, monkeypatch):
+    """Not every unreadable file is in use. Anything else is still skipped,
+    so one bad file cannot stop the scan, but it says what really happened."""
+    from engine import hashing
+
+    write(root, "a.txt")
+    write(root, "b.txt")
+    real = hashing.sha256_of_file
+
+    def denied(path):
+        if Path(path).name == "a.txt":
+            raise PermissionError(13, "Permission denied")
+        return real(path)
+
+    monkeypatch.setattr(hashing, "sha256_of_file", denied)
+    summary = run_scan(conn, root)
+
+    assert names(conn) == ["b.txt"]
+    (item,) = summary["skipped"]
+    assert item["name"] == "a.txt"
+    assert item["reason"].startswith("unreadable: PermissionError")
+    assert item["reason"] != scan.IN_USE
+
+
+@pytest.mark.parametrize("winerror, expected", [(32, True), (33, True), (5, False), (None, False)])
+def test_only_a_sharing_or_lock_violation_counts_as_in_use(winerror, expected):
+    """Windows error 32 (sharing violation) and 33 (lock violation) mean another
+    program has the file. Access denied (5) does not. Runs on every platform."""
+    error = PermissionError(13, "denied")
+    if winerror is not None:
+        error.winerror = winerror
+    assert (scan.unreadable_reason(error) == scan.IN_USE) is expected

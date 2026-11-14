@@ -152,9 +152,16 @@ def test_a_skipped_file_carries_its_reason(conn):
     assert row["skip_reason"] == "modified in the last 10 minutes"
 
 
-def test_the_download_source_is_empty_until_m6(conn):
+def test_the_download_source_is_empty_when_none_was_given(conn):
+    """The scanner fills it from the Zone.Identifier stream (M6 B.3); a row
+    recorded without one has none."""
     _record(conn, "scan-0001", "alpha.txt")
     assert store.scan_file(conn, "run-1", "scan-0001")["download_source"] is None
+
+
+def test_the_store_keeps_the_host_it_is_given(conn):
+    _record(conn, "scan-0001", "alpha.txt", download_source="files.example.com")
+    assert store.scan_file(conn, "run-1", "scan-0001")["download_source"] == "files.example.com"
 
 
 # Detector flags.

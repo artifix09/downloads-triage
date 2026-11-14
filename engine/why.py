@@ -64,6 +64,12 @@ def explain(conn, run_id, plan_id, file):
         out.append(f"  reason    : {line['reason']}")
     out.append(f"  confidence: {line['confidence']:.2f}")
 
+    # M6 B.3: the host only (engine/zone.py), never the URL. A fact shown to
+    # the person; it changes no rule.
+    scan_row = store.scan_file(conn, run_id, scan_id)
+    source = scan_row["download_source"] if scan_row is not None else None
+    out.append(f"  download  : {source or 'not known'}")
+
     flags = store.scan_flags(conn, run_id, scan_id=scan_id)
     if flags:
         found = ", ".join(

@@ -46,4 +46,4 @@ def load(version):
     return Prompt(version=version, sha256=hashlib.sha256(raw).hexdigest(), template=text)
 
 
-CLASSIFY = load("classify-v1")
+CLASSIFY = load("classify-v2")
