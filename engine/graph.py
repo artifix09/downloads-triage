@@ -196,7 +196,7 @@ def _build(deps, saver):
         with _Conn(state) as conn:
             _enter(conn, state["run_id"], "scan")
             scan_module.scan(conn, state["run_id"], state["root"])
-            flagging.flag_scan(conn, state["run_id"], state["root"])
+            flagging.flag_scan(conn, state["run_id"], state["root"], policy_=policy_)
         return {}
 
     def classify_node(state):

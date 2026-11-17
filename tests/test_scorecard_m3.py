@@ -8,11 +8,10 @@ so the scorecard is handed the map and does the translation. Without the map it
 would score zero against a plan that was entirely correct, which is the kind of
 failure that looks like a planner bug for an afternoon.
 
-**Important recall is split.** 24 of the fixture's 80 important files are image
-scans, flagged from their name alone because there is no OCR until M6. Reporting
-one number over both would hide the fact that a CNIC scan called `IMG_4821.jpg`
-is invisible to a rule. So the detectable types are the gated row at 100%, and
-the image-only files are reported on their own line as "needs OCR (M6)".
+**Important recall is split.** Some important files are image scans. Before
+M6 they were flagged from their name alone and reported on an ungated row; from
+M6 (B.1) Windows OCR reads them, and the image-only row is gated at 100% like
+the detectable types, with every miss listed.
 
 **The detectors get their own figures.** A false-positive rate over the
 non-important groups, and the negative set, which must come back silent. Those
@@ -31,7 +30,9 @@ from evals.scorecard import (
     DetectorEvidence,
     ExecutorEvidence,
     render_scorecard,
+    realised_answers,
     score_plan,
+    waits_for_ocr,
 )
 from evals.spec import DEFAULT_SEED, build_spec
 
@@ -128,7 +129,7 @@ def test_important_recall_splits_into_detectable_and_needs_ocr(key):
     rows = measures(result)
 
     assert "Important surfaced, detectable types" in rows
-    assert "Important surfaced, image only - needs OCR (M6)" in rows
+    assert "Important surfaced, image only (OCR)" in rows
 
 
 def test_the_two_halves_add_up_to_the_whole(key):
@@ -168,18 +169,36 @@ def test_the_detectable_row_is_gated_at_one_hundred_percent(key):
     assert row.passed is True
 
 
-def test_the_needs_ocr_row_is_reported_and_not_gated(key):
-    """OCR arrives at M6, so this cannot be a release gate yet. It is printed
-    so the gap is visible rather than absent."""
+def test_the_image_only_row_is_gated_at_100_percent_from_m6(key):
+    """M6 B.1: OCR reads images, so the image-only row is a gate."""
     lines, names = perfect_lines(key, as_scan_ids=True)
 
     row = measures(score_plan(lines, key, names_by_file_id=names))[
-        "Important surfaced, image only - needs OCR (M6)"
+        "Important surfaced, image only (OCR)"
     ]
 
-    assert row.informational is True
-    assert row.passed is None
-    assert row.format_result() == "reported"
+    assert row.informational is False
+    assert row.pass_mark == 1.0
+    assert row.direction == "min"
+    assert row.passed is True
+
+
+def test_every_image_miss_is_listed_with_what_the_plan_did(key):
+    lines, names = perfect_lines(key, as_scan_ids=True)
+    images = [
+        name for name, row in realised_answers(key)[0].items()
+        if row["important"] and row.get("group") != "hidden_important"
+        and waits_for_ocr(row["name"])
+    ]
+    missed = images[0]
+    lines = [line for line in lines if names.get(line.file_id) != missed]
+
+    result = score_plan(lines, key, names_by_file_id=names)
+
+    assert measures(result)["Important surfaced, image only (OCR)"].passed is False
+    assert result["counts"]["image_misses"] == [{"name": missed, "decision": "no plan line"}]
+    text = render_scorecard(result, mode="rule-only", seed=key["seed"])
+    assert f"- {missed}: no plan line" in text
 
 
 def test_an_informational_row_is_left_out_of_the_pass_tally(key):
@@ -333,7 +352,7 @@ def test_the_detector_lines_are_rendered(key):
 
     text = render_scorecard(result, mode="rule-only", seed=key["seed"])
 
-    assert "needs OCR (M6)" in text
+    assert "read by name and OCR" in text
     assert "Negative set flags" in text
 
 

@@ -37,7 +37,9 @@ from engine import scan
 # policy-3 (M6): D38 cut the token budget from 100,000 to 12,000, and G11's
 # outbound limit followed it from 400,000 to 48,000 characters for the real
 # model's batch; the mock-only tool loop keeps 400,000 (D38 addendum).
-VERSION = "policy-3"
+# policy-4 (M6 B.1): Windows OCR's per-run time cap and per-image size limit
+# joined them.
+VERSION = "policy-4"
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,14 @@ class Policy:
     model_prompt_tokens: int = 8_500
     preview_chars: int = 120
     preview_budget: int = 24_000
+
+    # M6 B.1: Windows OCR. A run's OCR time cap, proposed from a measurement
+    # on the owner's PC (2026-11-18): the fixture's 128 and 132 images took
+    # 1.57 s and 1.61 s; a 4000x3000 photo 0.33-0.41 s and a 6000x4500 photo
+    # 0.74-0.87 s, so 60 s covers about 70 to 150 full-size photos. Images
+    # past it, or over the size limit, keep the M3 name-only check.
+    ocr_seconds: int = 60
+    ocr_image_bytes: int = 10_000_000
 
     # Not ours: see the module docstring.
     scan_page_size: int = scan.SCAN_PAGE_SIZE

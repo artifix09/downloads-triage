@@ -2,12 +2,14 @@
 
 Four sources, and the file's own name is always one of them: a file called
 `cnic_scan_of_mine.pdf` with an unreadable body is still worth flagging, and
-for an image the name is all there is until M6 brings OCR.
+for an image the name is all there is unless the caller passes an OCR budget
+(M6 B.1, `engine/ocr.py`).
 
     name    the name, with its separators read as spaces
     txt     decoded, with the encoding guessed in a fixed order
     docx    the standard library's zipfile and ElementTree
     pdf     pypdf (D21)
+    ocr     an image, through Windows OCR (M6 B.1), when given a budget
 
 Three things this deliberately does not do.
 
@@ -143,6 +145,21 @@ def _from_pdf(path):
     return "\n".join(pages)
 
 
+def _from_image(path, heading, budget):
+    """An image through Windows OCR, under the run's budget (M6 B.1)."""
+    from engine import ocr
+
+    body, reason = ocr.read_image(path, budget)
+    if body is None:
+        error = reason if reason is not None and reason.startswith("ocr:") else None
+        return Extracted(text=heading, source="name", error=error, needs_ocr=True)
+    return Extracted(
+        text=f"{heading}\n\n{body}"[: MAX_CHARS + len(heading) + 2],
+        source="ocr",
+        needs_ocr=False,
+    )
+
+
 def page_count(path, *, name=None, extension_type=None, sniffed_type=None):
     """How many pages this file has, or None if the question does not apply.
 
@@ -202,12 +219,18 @@ def reader_type(name, extension_type=None, sniffed_type=None):
     return extension
 
 
-def extract(path, *, name=None, extension_type=None, sniffed_type=None):
+def extract(path, *, name=None, extension_type=None, sniffed_type=None,
+            ocr_budget=None):
     """The text for one file: always its name, plus its body where we can.
 
     Never raises. A body we cannot read comes back as `source="name"` with the
     error recorded, because one unreadable file among 500 is ordinary and a
     scan that stopped for it would be useless.
+
+    An image is read by Windows OCR (M6 B.1) only when the caller passes the
+    run's `ocr_budget` (`engine.ocr.Budget`). Without one, or off Windows,
+    over the time cap or over the size limit, it keeps the M3 name-only check
+    and `needs_ocr` stays true.
     """
     path = Path(path)
     name = name if name is not None else path.name
@@ -225,6 +248,8 @@ def extract(path, *, name=None, extension_type=None, sniffed_type=None):
         reader, source = _from_docx, "docx"
     elif extension in PDF_TYPES:
         reader, source = _from_pdf, "pdf"
+    elif needs_ocr and ocr_budget is not None:
+        return _from_image(path, heading, ocr_budget)
     else:
         # An image, an archive, an installer, a partial download, or something
         # we do not know. The name is what we have.

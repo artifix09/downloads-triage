@@ -158,7 +158,13 @@ def _scan_and_flag(conn, run_id, root):
     print(
         f"flagged  : {flags['flagged']} important"
         f" ({flags['from_content']} from contents,"
-        f" {flags['needs_ocr']} name only, needs OCR at M6)"
+        f" {flags['needs_ocr']} name only, not read by OCR)"
+    )
+    ocr_counts = flags["ocr"]
+    print(
+        f"ocr      : {ocr_counts['read']} image(s) read in {ocr_counts['seconds']} s"
+        f" of {ocr_counts['cap_seconds']} s; {ocr_counts['capped']} over the cap,"
+        f" {ocr_counts['too_large']} over the size limit, {ocr_counts['failed']} unreadable"
     )
     if summary["skipped"]:
         print(f"skipped  : {len(summary['skipped'])}")

@@ -34,12 +34,12 @@ before anything has been scanned, so `score_plan` takes the map and translates.
 Without it a perfectly correct plan scores zero, which looks like a planner bug
 for an afternoon; `tests/test_scorecard_m3.py` holds that case on purpose.
 
-**Important recall is split in two.** 24 of the fixture's 80 important files are
-image scans, and until M6 brings OCR they are flagged from their name alone. One
-number over both halves would hide the real gap, which is that a CNIC scan
-called `IMG_4821.jpg` is invisible to a rule. The detectable types are gated at
-100%; the image-only files are reported on their own line as "needs OCR (M6)"
-and are not a release gate, because the thing that would fix them is M6.
+**Important recall is split in two.** Some of the fixture's important files are
+image scans: 24 named for what they are, and from M6 ten more with names that
+say nothing (`IMG_4821.png`), which only Windows OCR can read. The two halves
+are reported apart so a gap in either is visible. Both are gated at 100% from
+M6 (B.1); every image miss is listed with what the plan did with it. Off
+Windows the ten OCR-only scans are not built, so D15 leaves them out.
 
 **The detectors get their own two rows**, and they arrive the way the executor
 rows do: gathered from a real run and passed in, never reported by the code that
@@ -100,9 +100,10 @@ PASS_MARKS = {
     # M3. The detectable half of important recall is gated at 100%: those are
     # the files a rule can reach today.
     "important_detectable": ("Important surfaced, detectable types", 1.0, "min"),
-    "important_needs_ocr": (
-        "Important surfaced, image only - needs OCR (M6)", None, None,
-    ),
+    # M6 B.1: images are read by Windows OCR, so the image-only half is a
+    # gate too, at 100% on the synthetic scans. Every miss is listed with what
+    # the plan did with it.
+    "important_needs_ocr": ("Important surfaced, image only (OCR)", 1.0, "min"),
     "detector_false_positives": (
         "Detector false positives, non-important", None, None,
     ),
@@ -135,7 +136,6 @@ DETECTOR_KEYS = ("detector_false_positives", "negative_set_flags")
 
 # Reported, never gated. See the module docstring on each.
 INFORMATIONAL_KEYS = (
-    "important_needs_ocr",
     "detector_false_positives",
     "hidden_important_found",
 )
@@ -467,6 +467,18 @@ def score_plan(lines, key, executor=None, names_by_file_id=None, detectors=None)
             "important_files": len(important),
             "important_detectable": len(detectable),
             "important_needs_ocr": len(needs_ocr),
+            "image_misses": [
+                {
+                    "name": row["name"],
+                    "decision": (
+                        "no plan line"
+                        if (line := by_file.get(row["name"])) is None
+                        else f"{line.action} {line.category} ({line.rule_id}: {line.reason})"
+                    ),
+                }
+                for row in needs_ocr
+                if not _is_surfaced(by_file.get(row["name"]))
+            ],
             "hidden_important": len(hidden),
             "hidden_important_found": hidden_found,
             "unknown_type": {
@@ -530,7 +542,7 @@ def render_scorecard(result, mode, seed, when=None):
 
     lines.append(
         f"  recall: {counts['important_detectable']} important file(s) a rule can"
-        f" read, {counts['important_needs_ocr']} image(s) that need OCR (M6)"
+        f" read, {counts['important_needs_ocr']} image(s) read by name and OCR"
     )
 
     unknown = counts.get("unknown_type")
@@ -578,6 +590,13 @@ def render_scorecard(result, mode, seed, when=None):
             lines.append(f"    - {name}")
     else:
         lines.append("  No important file was proposed for quarantine.")
+
+    if counts.get("image_misses"):
+        lines.append(
+            f"  {len(counts['image_misses'])} important image(s) not surfaced:"
+        )
+        for miss in counts["image_misses"]:
+            lines.append(f"    - {miss['name']}: {miss['decision']}")
 
     if counts["left_out_names"]:
         lines.append(

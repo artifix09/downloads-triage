@@ -186,7 +186,7 @@ def test_the_scorecard_prints_in_rule_only_mode(default_seed_run, capsys, tmp_pa
     out = _render(DEFAULT_SEED, tmp_path)
 
     assert "mode : rule-only" in out
-    assert "needs OCR (M6)" in out
+    assert "read by name and OCR" in out
     assert "Negative set flags" in out
     assert "Important surfaced, detectable types" in out
     assert NOT_MEASURED not in out, "every row should have been measured"

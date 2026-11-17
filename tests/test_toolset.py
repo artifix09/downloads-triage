@@ -244,8 +244,9 @@ def test_a_file_with_no_pages_reports_none_rather_than_zero(conn, root):
 
 
 def test_an_image_says_it_needs_ocr(conn, root):
-    """The brief: images return "needs OCR (M6)". There is no OCR until M6, and
-    a preview that quietly said nothing would look like an empty file."""
+    """An image OCR could not read (here, bytes that are not really a JPEG, or
+    no Windows OCR on this platform) says so: a preview that quietly said
+    nothing would look like an empty file."""
     write(root, "scan.jpg", payload=b"\xff\xd8\xff\xe0 jpeg bytes")
     session = opened(conn, root)
 

@@ -105,8 +105,9 @@ def test_a_policy_carries_a_version():
 
 
 def test_d38_bumped_the_policy_version():
-    """policy.py's own rule: a changed default bumps the version."""
-    assert policy.VERSION == "policy-3"
+    """policy.py's own rule: a changed default bumps the version. D38 made
+    it policy-3; M6 B.1's OCR limits made it policy-4 (tests/test_ocr.py)."""
+    assert int(policy.VERSION.removeprefix("policy-")) >= 3
 
 
 def test_a_changed_policy_keeps_the_other_numbers():
