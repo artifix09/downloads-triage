@@ -58,7 +58,7 @@ from engine import (
     toolclient,
 )
 from engine.guards import g5
-from evals import builder, evidence, mock_models, oracle
+from evals import builder, evidence, mock_models, oracle, spec
 from executor import apply as apply_module
 from executor import recovery
 from executor import undo as undo_module
@@ -135,7 +135,7 @@ def cmd_build(args):
     print(f"answer key: {key_path}")
     print(f"before    : {before_path}")
     print(f"link target: {record['link_target']}")
-    print(f"created   : {created} of 500")
+    print(f"created   : {created} of {spec.TOTAL_FILES}")
     if skipped:
         print(f"skipped on {record['platform']}: {len(skipped)} -> {', '.join(skipped)}")
     return 0

@@ -232,3 +232,12 @@ def test_confidence_outside_the_range_is_refused():
 
 def test_the_baseline_plan_is_schema_valid():
     assert g4.check(plan_everything_to_other(KEY)) == ()
+
+
+def test_the_build_summary_counts_against_the_fixtures_real_size(capsys, temp_area):
+    """The builder's summary said "of 500" after M6 made the fixture 546."""
+    from evals import cli, spec
+
+    cli.main(["build", "--out", str(temp_area / "fx"), "--seed", str(spec.DEFAULT_SEED)])
+
+    assert f" of {spec.TOTAL_FILES}" in capsys.readouterr().out
