@@ -143,12 +143,16 @@ def test_the_two_halves_add_up_to_the_whole(key):
 
 
 def test_the_image_scans_are_the_ones_waiting_for_ocr(key):
-    """12 CNIC scans and 6 passport scans, plus the duplicate copies of them."""
+    """12 CNIC scans and 6 passport scans, plus the duplicate copies of them,
+    plus M6's 10 important scans with names that say nothing (where they were
+    built: off Windows D15 leaves them out)."""
+    import platform
+
     lines, names = perfect_lines(key, as_scan_ids=True)
 
     counts = score_plan(lines, key, names_by_file_id=names)["counts"]
 
-    assert counts["important_needs_ocr"] == 24
+    assert counts["important_needs_ocr"] == (34 if platform.system() == "Windows" else 24)
     assert counts["important_detectable"] == 56
 
 

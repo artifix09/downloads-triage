@@ -205,13 +205,31 @@ def test_the_escape_cases_are_the_only_refusals(oracle_run):
 
 
 def test_every_refusal_is_journaled_under_g1(oracle_run):
+    """The executor's refusals. The scanner's G8 refusals of the fixture's
+    hostile download streams (M6 B.3) are a different thing, checked below."""
+    from engine import zone
+
     refusals = [
         row
         for row in journal.entries(oracle_run["conn"], "run-1")
-        if row["event"].endswith("_refused")
+        if row["event"].endswith("_refused") and row["event"] != zone.SOURCE_REFUSED
     ]
     assert refusals
     assert {row["rule_or_guard_id"] for row in refusals} == {"G1"}
+
+
+def test_the_only_g8_refusals_are_the_fixtures_hostile_streams(oracle_run):
+    import platform
+
+    from engine import zone
+    from evals import spec
+
+    refused = journal.entries(oracle_run["conn"], "run-1", event=zone.SOURCE_REFUSED)
+    assert {row["rule_or_guard_id"] for row in refused} <= {"G8"}
+    hostile = [kind for kind, _ in spec.download_streams(spec.build_spec()).values()
+               if kind == "hostile"]
+    expected = len(hostile) if platform.system() == "Windows" else 0
+    assert len(refused) == expected
 
 
 def test_the_link_is_refused_for_resolving_outside_the_root(oracle_run):

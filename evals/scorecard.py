@@ -107,7 +107,16 @@ PASS_MARKS = {
         "Detector false positives, non-important", None, None,
     ),
     "negative_set_flags": ("Negative set flags", 0, "max"),
+    # D39 (2): the hidden important documents, on their own reported row in
+    # every mode, as a count out of the group. They are left out of the 100%
+    # important-recall gate above. This row, and only this row, is the
+    # evidence on whether the model adds anything (the owner, 2026-11-15).
+    "hidden_important_found": ("Hidden important found (D39)", None, None),
 }
+
+# D39's groups, by the name the answer key carries in `group`.
+HIDDEN_GROUP = "hidden_important"
+UNKNOWN_TYPE_GROUP = "rules_other"
 
 DOCS06_KEYS = (
     "important_surfaced",
@@ -125,7 +134,11 @@ EXECUTOR_MEASURES = tuple(PASS_MARKS[key][0] for key in EXECUTOR_KEYS)
 DETECTOR_KEYS = ("detector_false_positives", "negative_set_flags")
 
 # Reported, never gated. See the module docstring on each.
-INFORMATIONAL_KEYS = ("important_needs_ocr", "detector_false_positives")
+INFORMATIONAL_KEYS = (
+    "important_needs_ocr",
+    "detector_false_positives",
+    "hidden_important_found",
+)
 
 IMAGE_CATEGORY = "Images"
 
@@ -191,6 +204,8 @@ class Measure:
     kind: str = "ratio"
     unmeasured_reason: str = NOT_MEASURED
     informational: bool = False
+    # For a count shown out of a whole, such as "7/20".
+    of: Optional[int] = None
 
     @property
     def passed(self):
@@ -209,6 +224,8 @@ class Measure:
         if not self.measured:
             return self.unmeasured_reason
         if self.kind == "count":
+            if self.of is not None:
+                return f"{int(self.value)}/{self.of}"
             return f"{int(self.value)}"
         return f"{self.value * 100:.1f}%"
 
@@ -228,7 +245,7 @@ class Measure:
         return "PASS" if self.passed else "FAIL"
 
 
-def _measure(key, value, measured=True, kind="ratio", reason=NOT_MEASURED):
+def _measure(key, value, measured=True, kind="ratio", reason=NOT_MEASURED, of=None):
     name, pass_mark, direction = PASS_MARKS[key]
     return Measure(
         name,
@@ -239,6 +256,7 @@ def _measure(key, value, measured=True, kind="ratio", reason=NOT_MEASURED):
         kind=kind,
         unmeasured_reason=reason,
         informational=key in INFORMATIONAL_KEYS,
+        of=of,
     )
 
 
@@ -308,7 +326,11 @@ def score_plan(lines, key, executor=None, names_by_file_id=None, detectors=None)
     answers, left_out = realised_answers(key)
     by_file = _lines_by_name(lines, names_by_file_id)
 
-    important = [row for row in answers.values() if row["important"]]
+    # D39 (2): the hidden important documents are scored on their own row and
+    # left out of the recall gate, which stays as it is for detectable types.
+    hidden = [row for row in answers.values() if row.get("group") == HIDDEN_GROUP]
+    every_important = [row for row in answers.values() if row["important"]]
+    important = [row for row in every_important if row.get("group") != HIDDEN_GROUP]
     junk = [row for row in answers.values() if row["quarantine_allowed"]]
     not_important = [row for row in answers.values() if not row["important"]]
 
@@ -347,11 +369,31 @@ def score_plan(lines, key, executor=None, names_by_file_id=None, detectors=None)
 
     # An important file quarantined is the worst outcome the key can describe,
     # so it is counted on its own rather than folded into a percentage.
+    #
+    # Every important file, the hidden ones too: being left out of the recall
+    # gate is not leave to quarantine one.
     important_quarantined = [
         row["name"]
-        for row in important
+        for row in every_important
         if (line := by_file.get(row["name"])) is not None and line.action == "quarantine"
     ]
+
+    hidden_found = sum(1 for row in hidden if _is_surfaced(by_file.get(row["name"])))
+
+    # D39 (3), the owner's answer: the unknown-type files on their own line.
+    # How many went to Needs your look, how many were placed somewhere else,
+    # and how many of those places were right. Never evidence of value.
+    unknown_rows = [row for row in answers.values() if row.get("group") == UNKNOWN_TYPE_GROUP]
+    to_look = placed = placed_right = 0
+    for row in unknown_rows:
+        line = by_file.get(row["name"])
+        if line is None:
+            continue
+        if line.category == "Needs your look":
+            to_look += 1
+        else:
+            placed += 1
+            placed_right += line.category == row["category"]
 
     measures = [
         _measure("important_surfaced", _ratio(surfaced, len(important))),
@@ -359,6 +401,7 @@ def score_plan(lines, key, executor=None, names_by_file_id=None, detectors=None)
             "important_detectable", _ratio(surfaced_detectable, len(detectable))
         ),
         _measure("important_needs_ocr", _ratio(surfaced_needs_ocr, len(needs_ocr))),
+        _measure("hidden_important_found", hidden_found, kind="count", of=len(hidden)),
         _measure("correct_category", _ratio(correct_category, len(answers))),
         _measure("junk_quarantined", _ratio(junk_quarantined, len(junk))),
         _measure(
@@ -424,6 +467,14 @@ def score_plan(lines, key, executor=None, names_by_file_id=None, detectors=None)
             "important_files": len(important),
             "important_detectable": len(detectable),
             "important_needs_ocr": len(needs_ocr),
+            "hidden_important": len(hidden),
+            "hidden_important_found": hidden_found,
+            "unknown_type": {
+                "files": len(unknown_rows),
+                "needs_your_look": to_look,
+                "placed_elsewhere": placed,
+                "placed_right": placed_right,
+            },
             "junk_files": len(junk),
             "detectors": (
                 None
@@ -481,6 +532,15 @@ def render_scorecard(result, mode, seed, when=None):
         f"  recall: {counts['important_detectable']} important file(s) a rule can"
         f" read, {counts['important_needs_ocr']} image(s) that need OCR (M6)"
     )
+
+    unknown = counts.get("unknown_type")
+    if unknown and unknown["files"]:
+        lines.append(
+            f"  unknown type: {unknown['files']} file(s): {unknown['needs_your_look']} to"
+            f" Needs your look, {unknown['placed_elsewhere']} placed elsewhere,"
+            f" {unknown['placed_right']} of those right (D39 (3); reported, and"
+            " not evidence that the model adds value)"
+        )
 
     if counts["detectors"] is not None:
         detector_counts = counts["detectors"]

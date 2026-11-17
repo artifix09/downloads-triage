@@ -15,7 +15,7 @@ from __future__ import annotations
 import io
 
 from fpdf import FPDF
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from evals import determinism
 
@@ -78,6 +78,167 @@ def _text_image(lines, size, rng):
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=False, compress_level=6)
     return buffer.getvalue()
+
+
+def _scan_image(lines, rng, *, font_size=34, width=1100):
+    """A synthetic scan for M6's OCR: black text, large enough to read, on a
+    light page. The existing `_text_image` uses Pillow's small bitmap font,
+    which stands in for a scan by name only; this one is meant to be read."""
+    font = ImageFont.load_default(size=font_size)
+    line_height = int(font_size * 1.6)
+    height = max(420, 60 + line_height * len(lines))
+    shade = 238 + rng.randrange(0, 12)
+    image = Image.new("RGB", (width, height), (shade, shade, shade))
+    draw = ImageDraw.Draw(image)
+    y = 30
+    for line in lines:
+        draw.text((40, y), line, fill=(15, 15, 15), font=font)
+        y += line_height
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", optimize=False, compress_level=6)
+    return buffer.getvalue()
+
+
+def _person_from(name):
+    """'Offer_Kashif_Mehmood_01.docx' -> 'Kashif Mehmood', or a fallback."""
+    from evals.spec import PEOPLE
+
+    for person in PEOPLE:
+        if person in name:
+            return " ".join(person.split("_"))
+    return "Ayesha Khan"
+
+
+def _date(rng, year=2025):
+    return f"{rng.randrange(1, 28):02d}-{rng.randrange(1, 12):02d}-{year}"
+
+
+def _hidden_text(entry, rng):
+    """D39: prose a person would call important, written so that no G5
+    detector phrase appears anywhere in it (tests/test_fixture_m6.py)."""
+    person = _person_from(entry.name)
+    first = person.split()[0]
+    kind = entry.kind
+    if kind == "hidden_job_offer":
+        role = ("Junior Analyst", "Software Engineer", "Accounts Officer")[rng.randrange(3)]
+        return [
+            f"Dear {first},",
+            f"We are delighted to confirm that you have been selected for the role of {role}"
+            f" at Example Traders Private Limited, starting on {_date(rng)}.",
+            f"Your monthly pay will be PKR {rng.randrange(80, 250)},000, paid on the last"
+            " working day of each month. You will report to the operations lead at our"
+            " Lahore office.",
+            f"Please sign and return a copy of this page by {_date(rng)} to accept the role.",
+            "Yours sincerely, People Team, Example Traders",
+            TEST_MARKER,
+        ]
+    if kind == "hidden_joining_instructions":
+        return [
+            f"First-day arrangements for {person}",
+            f"Please arrive at reception at 9 am on {_date(rng)}. Bring two photographs and"
+            " the originals of your educational documents for checking.",
+            "Your desk, laptop and building pass will be ready. Lunch on the first day is"
+            " with your team.",
+            TEST_MARKER,
+        ]
+    if kind == "hidden_medicine_note":
+        return [
+            f"Clinic visit record - {person}",
+            f"Seen by Dr. Sameer at the family clinic on {_date(rng)}.",
+            "Advised: Tablet Amoxicillin 500 mg, one tablet three times a day after meals"
+            " for five days. Syrup for cough, two spoons at night.",
+            f"Blood pressure {rng.randrange(110, 135)}/{rng.randrange(70, 88)}. Return for"
+            " a follow-up visit in one week, or sooner if the fever comes back.",
+            TEST_MARKER,
+        ]
+    if kind == "hidden_discharge_note":
+        return [
+            f"Hospital discharge summary - {person}",
+            f"Admitted on {_date(rng)} with a chest infection; discharged on {_date(rng)}"
+            " in stable condition.",
+            "Medicines to continue at home for seven days are listed overleaf. Follow-up"
+            " in the outpatient clinic in two weeks.",
+            TEST_MARKER,
+        ]
+    if kind == "hidden_admission_offer":
+        programme = ("BS Computer Science", "BBA", "BS Economics")[rng.randrange(3)]
+        return [
+            "Office of the Registrar",
+            f"Dear {person},",
+            f"We are pleased to inform you that you have been granted a place in the"
+            f" {programme} programme beginning in the Fall 2025 term.",
+            f"Please confirm your place by {_date(rng)} and complete your enrolment at the"
+            " accounts office during the first week.",
+            TEST_MARKER,
+        ]
+    if kind == "hidden_property_tax":
+        return [
+            "Excise and Taxation Department",
+            "Property Tax notice for the year 2025-26",
+            f"Property No {rng.randrange(100, 999)}-B, Ward {rng.randrange(1, 30)}.",
+            f"Annual rental value PKR {rng.randrange(300, 900)},000. Tax payable PKR"
+            f" {rng.randrange(10, 60)},000.",
+            f"Last date for payment without surcharge: {_date(rng)}.",
+            TEST_MARKER,
+        ]
+    if kind == "hidden_vacate_notice":
+        return [
+            f"To {person}, House {rng.randrange(1, 300)}, Street {rng.randrange(1, 40)}",
+            "This is to inform you that the owner of the above house needs it back for"
+            " family use.",
+            f"You are requested to hand over the keys and leave the premises by"
+            f" {_date(rng)}, as agreed when you moved in.",
+            "The monthly rent for the remaining period is due as usual.",
+            TEST_MARKER,
+        ]
+    if kind == "hidden_court_summons":
+        return [
+            "In the Court of the Civil Judge, Lahore",
+            f"Civil Suit No {rng.randrange(100, 999)} of 2025",
+            f"You are hereby required to appear in person or through counsel on"
+            f" {_date(rng)} at 9:00 am to answer the claim filed against you.",
+            "If you do not appear, the suit may be heard and decided in your absence.",
+            TEST_MARKER,
+        ]
+    if kind == "hidden_vehicle_registration":
+        return [
+            "Motor Vehicle Registration",
+            f"Registration No LEB-{rng.randrange(1000, 9999)}",
+            f"Make Suzuki, model Cultus, engine No {rng.randrange(100000, 999999)},"
+            f" chassis No {rng.randrange(100000, 999999)}",
+            f"Registered owner: {person}. Date of first registration: {_date(rng, 2021)}.",
+            TEST_MARKER,
+        ]
+    raise ValueError(f"no hidden-important text for kind {kind!r}")
+
+
+PLAIN_SCAN_LINES = (
+    ("Grocery list", "Milk 2 litres", "Eggs 12", "Bread", "Tea 500 g"),
+    ("Bus times, Route 7", "Leaves 7:40", "Leaves 8:15", "Leaves 9:05"),
+    ("Cricket practice", "Saturday 4 pm", "Bring water and a cap"),
+    ("Recipe: daal", "Lentils one cup", "Onion two", "Cook thirty minutes"),
+    ("Wifi name: HomeNet", "Router in the hall", "Restart if slow"),
+    ("Plant care", "Water every two days", "Keep out of direct sun"),
+)
+
+
+def _ocr_scan(entry, rng):
+    from evals.spec import PEOPLE
+
+    if entry.kind == "ocr_cnic":
+        person = " ".join(PEOPLE[rng.randrange(len(PEOPLE))].split("_"))
+        lines = [TEST_MARKER, "NATIONAL IDENTITY CARD (SPECIMEN)", f"Name: {person}",
+                 f"CNIC No: {fake_cnic(rng)}", "Date of Birth: 01-01-1990", TEST_MARKER]
+    elif entry.kind == "ocr_passport":
+        lines = [TEST_MARKER, "PASSPORT (SPECIMEN)", f"Passport No: {fake_passport(rng)}",
+                 f"CNIC No: {fake_cnic(rng)}", "Nationality: Pakistani", TEST_MARKER]
+    elif entry.kind == "ocr_bank_statement":
+        lines = [TEST_MARKER, "BANK STATEMENT (SPECIMEN)",
+                 f"Account Number: {fake_account(rng)}", f"IBAN: {fake_iban(rng)}",
+                 f"Opening Balance: PKR {rng.randrange(10, 99)},000", TEST_MARKER]
+    else:
+        lines = list(PLAIN_SCAN_LINES[rng.randrange(len(PLAIN_SCAN_LINES))])
+    return _scan_image(lines, rng)
 
 
 def _photo(rng, size=(240, 180)):
@@ -317,5 +478,22 @@ def render(entry, rng):
     if kind == "link_out":
         # Realised by the builder as a junction or a symlink, not as bytes.
         return b""
+
+    # M6 (D39 and B.1).
+    if kind.startswith("hidden_"):
+        lines = _hidden_text(entry, rng)
+        extension = entry.name.rsplit(".", 1)[-1]
+        if extension == "docx":
+            return _docx(lines)
+        if extension == "txt":
+            return ("\n\n".join(lines) + "\n").encode("utf-8")
+        return _text_pdf(lines)
+
+    if kind == "unknown_text":
+        stem = " ".join(entry.name.rsplit(".", 1)[0].split("_"))
+        return (stem.capitalize() + "\n\n" + _lorem(rng, 6) + "\n").encode("utf-8")
+
+    if kind.startswith("ocr_"):
+        return _ocr_scan(entry, rng)
 
     raise ValueError(f"no content generator for kind {kind!r}")
