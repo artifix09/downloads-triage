@@ -50,4 +50,6 @@ def load(version):
 
 # classify-v3 (D43, 2026-11-18): the answer in short keys with a short reason,
 # and the category codes; v1 and v2 are kept unchanged.
-CLASSIFY = load("classify-v3")
+# classify-v4 (D45, 2026-11-18): plain answer lines, id|code|subfolder|
+# confidence|reason, with one-letter codes; v1 to v3 are kept unchanged.
+CLASSIFY = load("classify-v4")

@@ -54,7 +54,7 @@ def test_the_chat_is_built_deterministic_and_local(monkeypatch):
     assert built["reasoning"] is False
     assert built["base_url"] == gateway.LOCAL_ENDPOINT
     assert built["model"] == "qwen3.5:4b"
-    assert built["format"] == ollama_transport.model_batch.SCHEMA
+    assert "format" not in built  # D45: plain lines, no structured output
     assert isinstance(built["num_ctx"], int)
     assert built["num_predict"] == ollama_transport.NUM_PREDICT
 

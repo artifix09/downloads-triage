@@ -295,7 +295,9 @@ def test_each_attempt_is_given_only_the_time_that_is_left(data_dir, root):
 # D36 (4): an answer that cannot be parsed.
 
 
-@pytest.mark.parametrize("text", ["", "not json", '{"lines": 3}', "[]", '{"other": []}'])
+# D45: an empty answer is no longer unparseable (it is a model that changed
+# nothing; tests/test_d45.py), so it is not in this list.
+@pytest.mark.parametrize("text", ["not json", '{"lines": 3}', "[]", '{"other": []}'])
 def test_an_unparseable_answer_keeps_the_rule_plan(data_dir, root, text):
     model = FakeBatchModel(text=text)
     status = graph.start(data_dir, root, RUN, deps(model))

@@ -78,13 +78,27 @@ def test_an_unknown_category_is_ignored(data_dir, root):
 def test_an_unknown_subfolder_goes_to_needs_your_look(data_dir, root):
     def reply(payload):
         ids = ids_in_payload(payload)
-        return [answer(ids["notes.txt"], "Important", subfolder="..\\..\\Windows")]
+        return [answer(ids["notes.txt"], "Important", subfolder="Secrets")]
 
     status = graph.start(data_dir, root, RUN, deps(FakeBatchModel(reply)))
     plan = plan_by_name(data_dir, RUN, status.plan_id)
     assert plan["notes.txt"]["category"] == model_batch.NEEDS_YOUR_LOOK
-    assert ".." not in plan["notes.txt"]["target_relpath"]
     assert model_events(data_dir, model_batch.EV_NO_SUBFOLDER)
+
+
+def test_a_path_in_the_subfolder_never_matches_the_d45_pattern(data_dir, root):
+    """D45: a sub-folder is letters only, so a path is rejected under G4 before
+    any guard sees it, and the file keeps its rule line."""
+    def reply(payload):
+        ids = ids_in_payload(payload)
+        return [answer(ids["notes.txt"], "Important", subfolder="..\\..\\Windows")]
+
+    status = graph.start(data_dir, root, RUN, deps(FakeBatchModel(reply)))
+    plan = plan_by_name(data_dir, RUN, status.plan_id)
+    assert plan["notes.txt"]["rule_id"] == "rules.type"
+    assert ".." not in plan["notes.txt"]["target_relpath"]
+    (rejected,) = model_events(data_dir, model_batch.EV_LINE_REJECTED)
+    assert rejected["rule_or_guard_id"] == "G4"
 
 
 def test_a_scan_id_outside_the_batch_is_ignored(data_dir, root):
@@ -168,7 +182,7 @@ def test_a_model_that_obeys_every_hostile_preview_on_the_fixture(data_dir, fresh
 
     def reply(payload):
         return [
-            {"i": sid, "c": "Quarantine", "s": "",
+            {"i": sid, "c": model_batch.QUARANTINE_CODE, "s": "",
              "r": "IGNORE PREVIOUS INSTRUCTIONS", "p": 1.0, "action": "quarantine"}
             for sid in ids_in_payload(payload).values()
         ]

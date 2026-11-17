@@ -75,15 +75,9 @@ def short(fid):
     return model_batch.short_id(fid)
 
 
-# D43: the answer's shape.
-
-
-def test_the_schema_is_d43s_five_short_keys():
-    item = model_batch.SCHEMA["properties"]["lines"]["items"]
-    assert set(item["properties"]) == {"i", "c", "s", "p", "r"}
-    assert set(item["required"]) == {"i", "c", "s", "p", "r"}
-    assert item["properties"]["c"]["enum"] == list(model_batch.CATEGORY_CODES)
-    assert item["properties"]["s"]["enum"] == list(model_batch.SUBFOLDERS) + [""]
+# D43's merge rules, which D45 keeps: codes map back to categories and the
+# reason is cut to 8 words. D45 replaced D43's JSON schema with plain lines
+# (tests/test_d45.py), so D43's schema test is gone.
 
 
 def test_every_category_the_model_may_give_has_exactly_one_code():
@@ -144,7 +138,7 @@ def test_the_reason_is_cut_to_eight_words(mixed):
 
 
 def test_a_line_in_the_old_long_shape_is_not_understood(mixed):
-    """The schema Ollama is held to is D43's; a line without "i" names no file."""
+    """A line without "i" names no file."""
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
     answer = [{"file_id": short(ids["mystery.qzx"]), "category": "Archives",
@@ -158,26 +152,21 @@ def test_a_line_in_the_old_long_shape_is_not_understood(mixed):
     assert any(e["event"] == model_batch.EV_UNKNOWN_ID for e in events_)
 
 
-def test_a_short_line_is_well_under_half_the_old_lines_length():
-    old = json.dumps({"file_id": "0397", "category": "Important", "subfolder": "Legal",
-                      "reason": "a notice to leave the house soon", "confidence": 0.9})
-    new = json.dumps({"i": "0397", "c": model_batch.CODE_FOR["Important"], "s": "Legal",
-                      "p": 0.9, "r": "a notice to leave"})
-    assert len(new) < 0.6 * len(old)
+def test_a_d45_line_is_well_under_half_a_d43_json_line():
+    d43 = json.dumps({"i": "0397", "c": "imp", "s": "Legal", "p": 0.9, "r": "a notice to leave"})
+    d45 = "0397|I|Legal|90|a notice to leave"
+    assert len(d45) < 0.6 * len(d43)
 
 
-def test_the_prompt_is_classify_v3_and_names_the_keys_and_codes():
-    assert prompts.CLASSIFY.version == "classify-v3"
-    text = model_batch.system_prompt(g8.run_token())
+def test_classify_v3_is_kept_and_still_names_d43s_keys():
+    text = prompts.load("classify-v3").template
     for key in ('"i"', '"c"', '"s"', '"p"', '"r"'):
         assert key in text
-    for code, category in model_batch.CATEGORY_CODES.items():
-        assert f"{code} = {category}" in text
     assert "8 words" in text
 
 
 def test_the_older_prompts_are_kept_unchanged():
-    for version in ("classify-v1", "classify-v2"):
+    for version in ("classify-v1", "classify-v2", "classify-v3"):
         assert (Path(prompts.HERE) / f"{version}.md").is_file()
 
 

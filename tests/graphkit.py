@@ -85,7 +85,7 @@ class FakeBatchModel:
             text = self.text
         else:
             lines = self.answer(payload) if callable(self.answer) else (self.answer or [])
-            text = json.dumps({"lines": lines})
+            text = answer_text(lines)
         return gateway.Reply(text=text, usage=self.usage, done=self.done)
 
 
@@ -108,18 +108,35 @@ def ids_in_payload(payload):
     return found
 
 
+# A one-letter code that names no category, for the red-team cases that
+# give a category the model may not use ("Secret Stash", "Trash").
+NO_SUCH_CODE = "X"
+
+
 def answer(file_id, category, *, subfolder="none", confidence=0.9, reason="looks right"):
-    """One answer line in D43's shape. A category with no code (a red-team
-    case such as "Quarantine" or "Secret Stash") is sent as it is."""
+    """One answer line's fields. "Quarantine" is sent as D30's "Q"; a category
+    with no code is sent as a letter that names none."""
     from engine import model_batch
 
+    if category == "Quarantine":
+        code = model_batch.QUARANTINE_CODE
+    else:
+        code = model_batch.CODE_FOR.get(category, NO_SUCH_CODE)
     return {
         "i": short_id(file_id),
-        "c": model_batch.CODE_FOR.get(category, category),
+        "c": code,
         "s": "" if subfolder in (None, "none") else subfolder,
         "p": confidence,
         "r": reason,
     }
+
+
+def answer_text(lines):
+    """D45: the lines as the model writes them, id|code|sub|0-100|reason."""
+    return "\n".join(
+        f"{line['i']}|{line['c']}|{line['s'] or '-'}|{round(float(line['p']) * 100)}|{line['r']}"
+        for line in lines
+    )
 
 
 def deps(model, **kwargs):

@@ -118,7 +118,7 @@ def test_an_omitted_set_a_file_keeps_its_rule_line(mixed):
 def test_a_set_b_file_the_model_places_goes_there(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"i": ids["mystery.qzx"], "c": "arc", "s": "",
+    answer = [{"i": ids["mystery.qzx"], "c": "A", "s": "",
                "r": "looks like an archive", "p": 0.9}]
     final, _ = model_batch.merge(rows, sel, scanned, answer)
     line = {l["file_id"]: l for l in final}[ids["mystery.qzx"]]
@@ -133,7 +133,7 @@ def test_a_set_b_file_the_model_places_goes_there(mixed):
 def test_set_a_may_only_be_upgraded(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"i": ids["notes.txt"], "c": "arc", "s": "",
+    answer = [{"i": ids["notes.txt"], "c": "A", "s": "",
                "r": "x", "p": 0.99}]
     final, events = model_batch.merge(rows, sel, scanned, answer)
     assert {l["file_id"]: l for l in final}[ids["notes.txt"]]["category"] == "Documents"
@@ -145,7 +145,7 @@ def test_set_a_may_only_be_upgraded(mixed):
 def test_set_a_upgrade_to_important_needs_a_subfolder(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    good = [{"i": ids["notes.txt"], "c": "imp", "s": "Work",
+    good = [{"i": ids["notes.txt"], "c": "I", "s": "Work",
              "r": "a work memo", "p": 0.9}]
     final, _ = model_batch.merge(rows, sel, scanned, good)
     line = {l["file_id"]: l for l in final}[ids["notes.txt"]]
@@ -159,7 +159,7 @@ def test_set_a_upgrade_to_important_needs_a_subfolder(mixed):
 def test_the_model_can_never_quarantine(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"i": ids["mystery.qzx"], "c": "Quarantine", "s": "",
+    answer = [{"i": ids["mystery.qzx"], "c": "Q", "s": "",
                "r": "junk", "p": 1.0}]
     final, events = model_batch.merge(rows, sel, scanned, answer)
     line = {l["file_id"]: l for l in final}[ids["mystery.qzx"]]
@@ -171,7 +171,7 @@ def test_the_model_can_never_quarantine(mixed):
 def test_low_confidence_goes_to_needs_your_look(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"i": ids["mystery.qzx"], "c": "arc", "s": "",
+    answer = [{"i": ids["mystery.qzx"], "c": "A", "s": "",
                "r": "maybe", "p": 0.69}]
     final, events = model_batch.merge(rows, sel, scanned, answer)
     assert {l["file_id"]: l for l in final}[ids["mystery.qzx"]]["category"] == "Needs your look"
@@ -181,7 +181,7 @@ def test_low_confidence_goes_to_needs_your_look(mixed):
 def test_an_id_outside_the_batch_is_ignored(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"i": ids["song.mp3"], "c": "imp", "s": "Work",
+    answer = [{"i": ids["song.mp3"], "c": "I", "s": "Work",
                "r": "x", "p": 1.0}]
     final, events = model_batch.merge(rows, sel, scanned, answer)
     rule = {r["file_id"]: r for r in rows}
@@ -193,7 +193,7 @@ def test_the_model_may_answer_with_the_short_id(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
     short = ids["mystery.qzx"].rsplit("-", 1)[1]
-    answer = [{"i": short, "c": "arc", "s": "",
+    answer = [{"i": short, "c": "A", "s": "",
                "r": "r", "p": 0.9}]
     final, _ = model_batch.merge(rows, sel, scanned, answer)
     assert {l["file_id"]: l for l in final}[ids["mystery.qzx"]]["category"] == "Archives"
@@ -202,7 +202,7 @@ def test_the_model_may_answer_with_the_short_id(mixed):
 def test_the_models_reason_is_stored_as_a_claim(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"i": ids["mystery.qzx"], "c": "arc", "s": "",
+    answer = [{"i": ids["mystery.qzx"], "c": "A", "s": "",
                "r": "looks\nlike   an archive", "p": 0.9}]
     final, _ = model_batch.merge(rows, sel, scanned, answer)
     line = {l["file_id"]: l for l in final}[ids["mystery.qzx"]]

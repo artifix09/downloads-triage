@@ -14,7 +14,8 @@ What it pins, because each one changes the answer or where it goes:
 - the context window sized from the prompt. Ollama's default is smaller than
   a batch, and Ollama drops the start of a prompt that does not fit without
   saying so. The estimate is deliberately above both measured ratios;
-- the JSON schema of the batch answer, as Ollama's structured output;
+- no structured output: from D45 the batch answer is plain lines, and the
+  harness's own per-line validation is the guard, not the format;
 - a loopback endpoint. The gateway's G11 check refuses anything else, and so
   does this class, so a mistake in either is not enough on its own;
 - tracing off. langchain brings langsmith with it, which would send a copy of
@@ -91,7 +92,6 @@ class OllamaModel:
             reasoning=False,
             num_ctx=num_ctx,
             num_predict=self.num_predict,
-            format=model_batch.SCHEMA,
             keep_alive="5m",
         )
         if self.timeout:

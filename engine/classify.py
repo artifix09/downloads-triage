@@ -58,6 +58,8 @@ MODEL_BATCH_CAPPED = "model_batch_capped"
 MODEL_BATCH_STOPPED = "model_batch_stopped"
 STOPPED_BY_CHECK = "stopped before the model call (D44)"
 MODEL_UNPARSED = "model_answer_unparsed"
+# D45: a cut-off answer keeps its complete lines; the cut is journaled.
+MODEL_ANSWER_CUT = "model_answer_cut"
 MODEL_NEAR_CTX = "model_context_near_limit"
 MODEL_DRAFT = "model_draft"
 MODEL_MARKER_TOKEN = "model_marker_token"
@@ -201,20 +203,30 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
         _budget_spent(conn, run_id, g3.OUT_OF_TIME)
         return Classified(None, BUDGET, calls=1, tokens=tokens, stats=stats)
 
-    answer, error = model_batch.parse(reply.text)
-    if error is not None or not reply.done:
+    # D45: plain lines, each parsed on its own. A cut-off answer keeps every
+    # complete line before the cut (this amends D36 (4) for the batch).
+    parsed = model_batch.parse(reply.text, done=reply.done)
+    answer = parsed.lines
+    if parsed.cut_off:
         journal.append(
-            conn, run_id, actor="guard", event=MODEL_UNPARSED, rule_or_guard_id="D36",
-            output_=(f"{error or 'the answer was cut off'}; no retry; the rule plan stands"
-                     " and set (b) files go to Needs your look"),
+            conn, run_id, actor="guard", event=MODEL_ANSWER_CUT, rule_or_guard_id="D45",
+            output_=(f"the answer was cut off; {len(answer)} complete line(s) kept;"
+                     + (" the partial last line dropped" if parsed.dropped_partial
+                        else " it ended at a line break, so nothing was dropped")),
         )
-        answer = []
+    if not answer and parsed.rejected:
+        journal.append(
+            conn, run_id, actor="guard", event=MODEL_UNPARSED, rule_or_guard_id="D45",
+            output_=(f"no line of the answer matched the D45 pattern ({len(parsed.rejected)}"
+                     " rejected); no retry; the rule plan stands and set (b) files go to"
+                     " Needs your look"),
+        )
 
     lines, events = model_batch.merge(
         rows, selection, scanned, answer, left_out=capped.left_out,
         floor=policy_.confidence_floor,
     )
-    validate.journal_events(conn, run_id, events)
+    validate.journal_events(conn, run_id, model_batch.rejected_events(parsed) + events)
     journal.append(
         conn, run_id, actor="agent", event=MODEL_DRAFT, input_=draft,
         output_=(f"{len(answer)} line(s) from the model; answer sha256"

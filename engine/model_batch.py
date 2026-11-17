@@ -23,7 +23,7 @@ the events the graph journals.
 
 from __future__ import annotations
 
-import json
+import hashlib
 import math
 import re
 from dataclasses import dataclass, field
@@ -72,37 +72,42 @@ FACT_CODES = {
 }
 SIZE_BUCKETS = (("XS", 10_000), ("S", 100_000), ("M", 1_000_000), ("L", 10_000_000))
 
-# D43 (2026-11-18, from the architect): short keys, category codes and a
-# reason of 8 words or fewer, so an answer line costs about 15 tokens instead
-# of about 40. The harness maps each code back to its full category.
+# D43 then D45 (2026-11-18, from the architect): the answer is plain lines,
+# `id|code|sub-folder or -|confidence 0-100|reason`, one file per line. Under
+# D43's JSON a line cost 41 tokens, all of it keys and punctuation. The codes
+# are one letter; the harness maps each back to its full category.
 CATEGORY_CODES = {
-    "imp": IMPORTANT,
-    "look": NEEDS_YOUR_LOOK,
-    "doc": "Documents",
-    "img": "Images",
-    "av": "Video and Audio",
-    "inst": "Installers",
-    "arc": "Archives",
-    "other": "Other",
+    "I": IMPORTANT,
+    "N": NEEDS_YOUR_LOOK,
+    "D": "Documents",
+    "P": "Images",
+    "V": "Video and Audio",
+    "S": "Installers",
+    "A": "Archives",
+    "O": "Other",
 }
 CODE_FOR = {category: code for code, category in CATEGORY_CODES.items()}
+# No category, recognised only so D30 can convert it and say so.
+QUARANTINE_CODE = "Q"
 REASON_WORDS = 8
 
-SCHEMA = {
-    "type": "object",
-    "required": ["lines"],
-    "properties": {"lines": {"type": "array", "items": {
-        "type": "object",
-        "required": ["i", "c", "s", "p", "r"],
-        "properties": {
-            "i": {"type": "string"},
-            "c": {"type": "string", "enum": list(CATEGORY_CODES)},
-            "s": {"type": "string", "enum": list(SUBFOLDERS) + [""]},
-            "p": {"type": "number"},
-            "r": {"type": "string"},
-        },
-    }}},
-}
+# D45's strict pattern for one answer line. Four digits; one capital letter;
+# a sub-folder of letters only, or "-"; a whole number; and a reason with no
+# "|" in it. Anything else is rejected whole, never repaired.
+ANSWER_LINE = re.compile(
+    r"^(?P<i>\d{4})\|(?P<c>[A-Z])\|(?P<s>[A-Za-z]+|-)\|(?P<p>\d{1,3})\|(?P<r>[^|]*)$"
+)
+EV_LINE_REJECTED = "model_line_rejected"
+
+
+@dataclass
+class Parsed:
+    """D45: the lines that matched, the ones that did not, and the cut."""
+
+    lines: list
+    rejected: list
+    cut_off: bool = False
+    dropped_partial: bool = False
 
 
 @dataclass
@@ -257,15 +262,55 @@ def system_prompt(token, prompt=None):
     )
 
 
-def parse(content):
-    """The model's lines, or an empty list and why."""
-    try:
-        lines = json.loads(content)["lines"]
-    except Exception as error:
-        return [], f"{type(error).__name__}"
-    if not isinstance(lines, list):
-        return [], "lines is not a list"
-    return [line for line in lines if isinstance(line, dict)], None
+def parse(content, *, done=True):
+    """D45: each answer line on its own, against the strict pattern.
+
+    A line that does not match is rejected and recorded by its sha256 and
+    length only: it is model output, which is untrusted, and the journal
+    must not become a place to plant text. Blank lines are skipped. If the
+    answer was cut off (`done` false) and does not end at a line break, its
+    last line is dropped even if it happens to match, because `85` cut short
+    reads as `8`.
+    """
+    # Split on any of the three line breaks, so a reason cannot hide one.
+    pieces = re.split(r"\r\n|\r|\n", str(content or ""))
+    dropped = False
+    if not done and pieces and pieces[-1].strip():
+        pieces = pieces[:-1]
+        dropped = True
+
+    lines, rejected = [], []
+    for number, piece in enumerate(pieces, start=1):
+        candidate = piece.strip()
+        if not candidate:
+            continue
+        match = ANSWER_LINE.match(candidate)
+        confidence = int(match["p"]) if match else None
+        if match is None or confidence > 100:
+            rejected.append({
+                "line": number,
+                "sha256": hashlib.sha256(piece.encode("utf-8", "replace")).hexdigest(),
+                "chars": len(piece),
+            })
+            continue
+        lines.append({
+            "i": match["i"],
+            "c": match["c"],
+            "s": "" if match["s"] == "-" else match["s"],
+            "p": confidence / 100,
+            "r": match["r"].strip(),
+        })
+    return Parsed(lines, rejected, cut_off=not done, dropped_partial=dropped)
+
+
+def rejected_events(parsed):
+    """One G4 event per rejected line, for `validate.journal_events`."""
+    return [
+        {"file_id": f"line-{item['line']}", "event": EV_LINE_REJECTED,
+         "detail": (f"does not match the D45 pattern; {item['chars']} characters,"
+                    f" sha256 {item['sha256'][:16]}")}
+        for item in parsed.rejected
+    ]
 
 
 def _normalise_id(value, known):
@@ -283,14 +328,14 @@ def _claim(reason):
 
 
 def _category(code):
-    """D43: a category code back to its full name, or None if it is not one.
+    """D43/D45: a category code back to its full name, or None if it is not one.
 
-    "quarantine" is recognised only so D30 can convert it and say so; there is
-    no code for it, and the schema would never let the model write one."""
+    "Q" is recognised only so D30 can convert it and say so; it is not a
+    category the model may give."""
     if not isinstance(code, str):
         return None
     code = code.strip()
-    if code.lower() == rules_planner.QUARANTINE.lower():
+    if code == QUARANTINE_CODE:
         return rules_planner.QUARANTINE
     return CATEGORY_CODES.get(code)
 
