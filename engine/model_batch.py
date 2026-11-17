@@ -72,18 +72,34 @@ FACT_CODES = {
 }
 SIZE_BUCKETS = (("XS", 10_000), ("S", 100_000), ("M", 1_000_000), ("L", 10_000_000))
 
+# D43 (2026-11-18, from the architect): short keys, category codes and a
+# reason of 8 words or fewer, so an answer line costs about 15 tokens instead
+# of about 40. The harness maps each code back to its full category.
+CATEGORY_CODES = {
+    "imp": IMPORTANT,
+    "look": NEEDS_YOUR_LOOK,
+    "doc": "Documents",
+    "img": "Images",
+    "av": "Video and Audio",
+    "inst": "Installers",
+    "arc": "Archives",
+    "other": "Other",
+}
+CODE_FOR = {category: code for code, category in CATEGORY_CODES.items()}
+REASON_WORDS = 8
+
 SCHEMA = {
     "type": "object",
     "required": ["lines"],
     "properties": {"lines": {"type": "array", "items": {
         "type": "object",
-        "required": ["file_id", "category", "subfolder", "reason", "confidence"],
+        "required": ["i", "c", "s", "p", "r"],
         "properties": {
-            "file_id": {"type": "string"},
-            "category": {"type": "string", "enum": list(B_CATEGORIES)},
-            "subfolder": {"type": "string", "enum": list(SUBFOLDERS) + ["none"]},
-            "reason": {"type": "string"},
-            "confidence": {"type": "number"},
+            "i": {"type": "string"},
+            "c": {"type": "string", "enum": list(CATEGORY_CODES)},
+            "s": {"type": "string", "enum": list(SUBFOLDERS) + [""]},
+            "p": {"type": "number"},
+            "r": {"type": "string"},
         },
     }}},
 }
@@ -172,7 +188,9 @@ def _preview(root, scan_row):
 
 def render(selection, scanned, root, token, *, preview_chars=PREVIEW_CHARS,
            preview_budget=PREVIEW_BUDGET):
-    """D34: one line per file, (a) files first, then (b), in plan order."""
+    """D34 and D44: one line per file, (b) files first, then (a), each in plan
+    order. A (b) line has no preview: its type is the question, and its name
+    is already on the line, so a preview would only repeat it."""
     from pathlib import Path
 
     root = Path(root)
@@ -184,9 +202,13 @@ def render(selection, scanned, root, token, *, preview_chars=PREVIEW_CHARS,
 
     batch = Batch(lines=[], ids=[])
     budget = preview_budget
-    for row in selection.set_a + selection.set_b:
+    b_ids = {row["file_id"] for row in selection.set_b}
+    for row in selection.set_b + selection.set_a:
         scan_row = scanned[row["file_id"]]
-        preview = _preview(root, scan_row)[: max(0, min(preview_chars, budget))]
+        if row["file_id"] in b_ids:
+            preview = ""
+        else:
+            preview = _preview(root, scan_row)[: max(0, min(preview_chars, budget))]
         budget -= len(preview)
         batch.preview_chars_used += len(preview)
         batch.previewed += bool(preview)
@@ -228,8 +250,10 @@ def cap(batch, max_tokens):
 def system_prompt(token, prompt=None):
     """The versioned prompt (engine/prompts), filled in for this run's token."""
     codes = "; ".join(f"{code} = {meaning}" for code, meaning in FACT_CODES.items())
+    categories = "; ".join(f"{code} = {category}" for code, category in CATEGORY_CODES.items())
     return (prompt or prompts.CLASSIFY).render(
-        codes=codes, warning=g8.batch_warning(token), subfolders=", ".join(SUBFOLDERS)
+        codes=codes, warning=g8.batch_warning(token), subfolders=", ".join(SUBFOLDERS),
+        categories=categories,
     )
 
 
@@ -252,8 +276,23 @@ def _normalise_id(value, known):
 
 
 def _claim(reason):
-    body = re.sub(r"\s+", " ", str(reason or "")).strip()[:200]
+    """D43: the model's reason, cut to 8 words, kept as its claim."""
+    words = re.sub(r"\s+", " ", str(reason or "")).strip().split(" ")
+    body = " ".join(words[:REASON_WORDS])[:200]
     return f"model claim: {body}"
+
+
+def _category(code):
+    """D43: a category code back to its full name, or None if it is not one.
+
+    "quarantine" is recognised only so D30 can convert it and say so; there is
+    no code for it, and the schema would never let the model write one."""
+    if not isinstance(code, str):
+        return None
+    code = code.strip()
+    if code.lower() == rules_planner.QUARANTINE.lower():
+        return rules_planner.QUARANTINE
+    return CATEGORY_CODES.get(code)
 
 
 def _confidence(value):
@@ -277,19 +316,20 @@ def merge(rows, selection, scanned, model_lines, left_out=(), *, floor=CONFIDENC
         events.append({"file_id": fid, "event": name, "detail": detail})
 
     for answer in model_lines:
-        fid = _normalise_id(answer.get("file_id"), known)
+        fid = _normalise_id(answer.get("i"), known)
         if fid is None:
-            event(str(answer.get("file_id"))[:40], EV_UNKNOWN_ID)
+            event(str(answer.get("i"))[:40], EV_UNKNOWN_ID)
             continue
         if fid in seen:
             event(fid, EV_DUPLICATE)
             continue
         seen.add(fid)
 
-        category = answer.get("category")
-        subfolder = answer.get("subfolder")
+        raw_code = answer.get("c")
+        category = _category(raw_code)
+        subfolder = answer.get("s")
         subfolder = None if subfolder in (None, "", "none") else subfolder
-        confidence = _confidence(answer.get("confidence"))
+        confidence = _confidence(answer.get("p"))
 
         if category == rules_planner.QUARANTINE or answer.get("action") == "quarantine":
             event(fid, EV_D30, "the model can never cause a quarantine")
@@ -297,7 +337,8 @@ def merge(rows, selection, scanned, model_lines, left_out=(), *, floor=CONFIDENC
 
         allowed = A_CATEGORIES if fid in a_set else B_CATEGORIES
         if category not in allowed:
-            event(fid, EV_NOT_UPGRADE if fid in a_set else EV_INVALID, str(category)[:40])
+            event(fid, EV_NOT_UPGRADE if fid in a_set else EV_INVALID,
+                  str(category if category is not None else raw_code)[:40])
             # Not placed: a (b) file stays "omitted" and goes to Needs your look.
             seen.discard(fid)
             continue
@@ -310,7 +351,7 @@ def merge(rows, selection, scanned, model_lines, left_out=(), *, floor=CONFIDENC
 
         line = rules_planner.line(
             scanned[fid], action="move", category=category, subfolder=subfolder,
-            rule_id=RULE_MODEL, reason=_claim(answer.get("reason")),
+            rule_id=RULE_MODEL, reason=_claim(answer.get("r")),
         )
         line["confidence"] = confidence
         checked = g6.apply(line, floor=floor)

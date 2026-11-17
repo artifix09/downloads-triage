@@ -51,6 +51,12 @@ G11_REFUSED = "G11 refused to send the batch"
 MODEL_NOT_NEEDED = "model_not_needed"
 MODEL_BATCH_SENT = "model_batch_sent"
 MODEL_BATCH_CAPPED = "model_batch_capped"
+# D44: a check the caller passes in, run on the names the cap left out, before
+# the model call. The engine knows no fixture: the eval runner supplies the
+# check (the hidden-important files, from its answer key), and the engine only
+# stops when the check gives a reason, journaling it.
+MODEL_BATCH_STOPPED = "model_batch_stopped"
+STOPPED_BY_CHECK = "stopped before the model call (D44)"
 MODEL_UNPARSED = "model_answer_unparsed"
 MODEL_NEAR_CTX = "model_context_near_limit"
 MODEL_DRAFT = "model_draft"
@@ -82,7 +88,7 @@ def _time_left(policy_, started_at, clock):
 
 
 def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, clock,
-          sleep=None):
+          sleep=None, batch_check=None):
     rows = rules_planner.plan_rows(conn, run_id, root)
     scanned = {row["scan_id"]: row for row in store.scan_files(conn, run_id)}
     selection = model_batch.select(rows, scanned)
@@ -111,7 +117,8 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
         journal.append(
             conn, run_id, actor="guard", event=MODEL_BATCH_CAPPED, rule_or_guard_id="D34",
             output_=(f"{len(capped.left_out)} of {len(rendered.ids)} file(s) left out of the"
-                     " batch by the token cap; they keep their rule line"),
+                     " batch by the token cap; they keep their rule line:"
+                     f" {', '.join(capped.left_out)}"),
         )
     user = "\n".join(capped.lines)
     payload = [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -125,6 +132,15 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
         "markers_escaped": capped.neutralised,
         "prompt_chars": len(system) + len(user),
     }
+
+    if batch_check is not None:
+        objection = batch_check([scanned[fid]["name"] for fid in capped.left_out])
+        if objection:
+            journal.append(
+                conn, run_id, actor="guard", event=MODEL_BATCH_STOPPED,
+                rule_or_guard_id="D44", output_=f"{objection}; no model call",
+            )
+            return Classified(None, f"{STOPPED_BY_CHECK}: {objection}", stats=stats)
 
     if _time_left(policy_, started_at, clock) <= 0:
         _budget_spent(conn, run_id, g3.OUT_OF_TIME)

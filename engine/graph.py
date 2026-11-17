@@ -139,6 +139,9 @@ class Deps:
     policy: Any = field(default_factory=lambda: policy_module.DEFAULT)
     clock: Callable = time.time
     sleep: Optional[Callable] = None
+    # D44: an optional check on the names the D34 cap left out, run before the
+    # model call; a reason stops the run. Supplied by the eval runner.
+    batch_check: Optional[Callable] = None
 
 
 @dataclass
@@ -209,6 +212,7 @@ def _build(deps, saver):
                     conn, run_id, root, state["plan_id"], model=classifier.model,
                     endpoint=classifier.endpoint, policy_=policy_,
                     started_at=state["started_at"], clock=deps.clock, sleep=deps.sleep,
+                    batch_check=deps.batch_check,
                 )
             else:
                 result = classify_module.tool_loop(

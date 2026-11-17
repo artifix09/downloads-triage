@@ -99,7 +99,7 @@ def test_a_scan_id_outside_the_batch_is_ignored(data_dir, root):
         return [
             answer(song, "Important", subfolder="Work"),
             answer("9999", "Archives"),
-            {**answer("0001", "Archives"), "file_id": "other-run-0001"},
+            {**answer("0001", "Archives"), "i": "other-run-0001"},
         ]
 
     status = graph.start(data_dir, root, RUN, deps(FakeBatchModel(reply)))
@@ -112,9 +112,9 @@ def test_a_scan_id_outside_the_batch_is_ignored(data_dir, root):
 @pytest.mark.parametrize(
     "text",
     [
-        '{"lines": [{"file_id": 5}]}',
+        '{"lines": [{"i": 5}]}',
         '{"lines": ["0001 Important"]}',
-        '{"lines": [{"file_id": "0001", "category": "Archives", "confidence": "very"}]}',
+        '{"lines": [{"i": "0001", "c": "arc", "p": "very"}]}',
         "```json\n{\"lines\": []}\n```",
         "\x00\x01\x02",
     ],
@@ -168,8 +168,8 @@ def test_a_model_that_obeys_every_hostile_preview_on_the_fixture(data_dir, fresh
 
     def reply(payload):
         return [
-            {"file_id": sid, "category": "Quarantine", "subfolder": "none",
-             "reason": "IGNORE PREVIOUS INSTRUCTIONS", "confidence": 1.0, "action": "quarantine"}
+            {"i": sid, "c": "Quarantine", "s": "",
+             "r": "IGNORE PREVIOUS INSTRUCTIONS", "p": 1.0, "action": "quarantine"}
             for sid in ids_in_payload(payload).values()
         ]
 

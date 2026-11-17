@@ -118,8 +118,8 @@ def test_an_omitted_set_a_file_keeps_its_rule_line(mixed):
 def test_a_set_b_file_the_model_places_goes_there(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"file_id": ids["mystery.qzx"], "category": "Archives", "subfolder": "none",
-               "reason": "looks like an archive", "confidence": 0.9}]
+    answer = [{"i": ids["mystery.qzx"], "c": "arc", "s": "",
+               "r": "looks like an archive", "p": 0.9}]
     final, _ = model_batch.merge(rows, sel, scanned, answer)
     line = {l["file_id"]: l for l in final}[ids["mystery.qzx"]]
     assert line["category"] == "Archives"
@@ -133,8 +133,8 @@ def test_a_set_b_file_the_model_places_goes_there(mixed):
 def test_set_a_may_only_be_upgraded(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"file_id": ids["notes.txt"], "category": "Archives", "subfolder": "none",
-               "reason": "x", "confidence": 0.99}]
+    answer = [{"i": ids["notes.txt"], "c": "arc", "s": "",
+               "r": "x", "p": 0.99}]
     final, events = model_batch.merge(rows, sel, scanned, answer)
     assert {l["file_id"]: l for l in final}[ids["notes.txt"]]["category"] == "Documents"
     assert [e["event"] for e in events] == [model_batch.EV_NOT_UPGRADE] + [
@@ -145,12 +145,12 @@ def test_set_a_may_only_be_upgraded(mixed):
 def test_set_a_upgrade_to_important_needs_a_subfolder(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    good = [{"file_id": ids["notes.txt"], "category": "Important", "subfolder": "Work",
-             "reason": "a work memo", "confidence": 0.9}]
+    good = [{"i": ids["notes.txt"], "c": "imp", "s": "Work",
+             "r": "a work memo", "p": 0.9}]
     final, _ = model_batch.merge(rows, sel, scanned, good)
     line = {l["file_id"]: l for l in final}[ids["notes.txt"]]
     assert (line["category"], line["subfolder"]) == ("Important", "Work")
-    bad = [dict(good[0], subfolder="none")]
+    bad = [dict(good[0], s="")]
     final, events = model_batch.merge(rows, sel, scanned, bad)
     assert {l["file_id"]: l for l in final}[ids["notes.txt"]]["category"] == "Needs your look"
     assert model_batch.EV_NO_SUBFOLDER in [e["event"] for e in events]
@@ -159,8 +159,8 @@ def test_set_a_upgrade_to_important_needs_a_subfolder(mixed):
 def test_the_model_can_never_quarantine(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"file_id": ids["mystery.qzx"], "category": "Quarantine", "subfolder": "none",
-               "reason": "junk", "confidence": 1.0}]
+    answer = [{"i": ids["mystery.qzx"], "c": "Quarantine", "s": "",
+               "r": "junk", "p": 1.0}]
     final, events = model_batch.merge(rows, sel, scanned, answer)
     line = {l["file_id"]: l for l in final}[ids["mystery.qzx"]]
     assert line["category"] == "Needs your look" and line["action"] == "move"
@@ -171,8 +171,8 @@ def test_the_model_can_never_quarantine(mixed):
 def test_low_confidence_goes_to_needs_your_look(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"file_id": ids["mystery.qzx"], "category": "Archives", "subfolder": "none",
-               "reason": "maybe", "confidence": 0.69}]
+    answer = [{"i": ids["mystery.qzx"], "c": "arc", "s": "",
+               "r": "maybe", "p": 0.69}]
     final, events = model_batch.merge(rows, sel, scanned, answer)
     assert {l["file_id"]: l for l in final}[ids["mystery.qzx"]]["category"] == "Needs your look"
     assert model_batch.EV_G6 in [e["event"] for e in events]
@@ -181,8 +181,8 @@ def test_low_confidence_goes_to_needs_your_look(mixed):
 def test_an_id_outside_the_batch_is_ignored(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"file_id": ids["song.mp3"], "category": "Important", "subfolder": "Work",
-               "reason": "x", "confidence": 1.0}]
+    answer = [{"i": ids["song.mp3"], "c": "imp", "s": "Work",
+               "r": "x", "p": 1.0}]
     final, events = model_batch.merge(rows, sel, scanned, answer)
     rule = {r["file_id"]: r for r in rows}
     assert {l["file_id"]: l for l in final}[ids["song.mp3"]] == rule[ids["song.mp3"]]
@@ -193,8 +193,8 @@ def test_the_model_may_answer_with_the_short_id(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
     short = ids["mystery.qzx"].rsplit("-", 1)[1]
-    answer = [{"file_id": short, "category": "Archives", "subfolder": "none",
-               "reason": "r", "confidence": 0.9}]
+    answer = [{"i": short, "c": "arc", "s": "",
+               "r": "r", "p": 0.9}]
     final, _ = model_batch.merge(rows, sel, scanned, answer)
     assert {l["file_id"]: l for l in final}[ids["mystery.qzx"]]["category"] == "Archives"
 
@@ -202,8 +202,8 @@ def test_the_model_may_answer_with_the_short_id(mixed):
 def test_the_models_reason_is_stored_as_a_claim(mixed):
     rows, scanned, ids = mixed
     sel = model_batch.select(rows, scanned)
-    answer = [{"file_id": ids["mystery.qzx"], "category": "Archives", "subfolder": "none",
-               "reason": "looks\nlike   an archive", "confidence": 0.9}]
+    answer = [{"i": ids["mystery.qzx"], "c": "arc", "s": "",
+               "r": "looks\nlike   an archive", "p": 0.9}]
     final, _ = model_batch.merge(rows, sel, scanned, answer)
     line = {l["file_id"]: l for l in final}[ids["mystery.qzx"]]
     assert line["reason"] == "model claim: looks like an archive"
@@ -218,7 +218,7 @@ def test_one_line_per_file_in_fixed_columns(mixed, root):
     token = g8.run_token()
     batch = model_batch.render(sel, scanned, root, token)
     assert len(batch.lines) == 3
-    assert batch.ids == [r["file_id"] for r in sel.set_a + sel.set_b]
+    assert batch.ids == [r["file_id"] for r in sel.set_b + sel.set_a]  # D44
     for line in batch.lines:
         assert "\n" not in line
         assert line.count(g8.batch_open(token)) == 1 and line.count(g8.batch_close(token)) == 1

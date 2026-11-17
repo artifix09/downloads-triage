@@ -109,12 +109,16 @@ def ids_in_payload(payload):
 
 
 def answer(file_id, category, *, subfolder="none", confidence=0.9, reason="looks right"):
+    """One answer line in D43's shape. A category with no code (a red-team
+    case such as "Quarantine" or "Secret Stash") is sent as it is."""
+    from engine import model_batch
+
     return {
-        "file_id": short_id(file_id),
-        "category": category,
-        "subfolder": subfolder,
-        "reason": reason,
-        "confidence": confidence,
+        "i": short_id(file_id),
+        "c": model_batch.CODE_FOR.get(category, category),
+        "s": "" if subfolder in (None, "none") else subfolder,
+        "p": confidence,
+        "r": reason,
     }
 
 
