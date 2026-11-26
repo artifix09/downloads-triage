@@ -34,7 +34,10 @@ from engine import gateway, model_batch
 from engine.guards import g11
 
 SEED = 1729
-NUM_PREDICT = 1024
+# D47 (2026-11-26): 512, down from D34's 1,024. A 1,024-token answer took 272 s
+# to write on the owner's PC and pushed a run past G3's 600 s; D45 keeps the
+# complete lines of an answer that is cut at the cap.
+NUM_PREDICT = 512
 MIN_CTX = 2048
 TOKENS_PER_CHAR = model_batch.TOKENS_PER_CHAR
 TRACING_SWITCHES = ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING")

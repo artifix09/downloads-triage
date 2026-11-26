@@ -52,4 +52,6 @@ def load(version):
 # and the category codes; v1 and v2 are kept unchanged.
 # classify-v4 (D45, 2026-11-18): plain answer lines, id|code|subfolder|
 # confidence|reason, with one-letter codes; v1 to v3 are kept unchanged.
-CLASSIFY = load("classify-v4")
+# classify-v5 (D46, 2026-11-26): an I line must name its sub-folder, and a
+# second example shows one; v1 to v4 are kept unchanged.
+CLASSIFY = load("classify-v5")

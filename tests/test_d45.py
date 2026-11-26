@@ -254,8 +254,9 @@ def test_an_empty_answer_is_a_model_that_changed_nothing(data_dir, root):
 
 
 def test_the_prompt_is_classify_v4_and_asks_for_plain_lines():
-    assert prompts.CLASSIFY.version == "classify-v4"
-    text = model_batch.system_prompt(g8.run_token())
+    # classify-v5 (D46) is current now; v4's own text is still checked here.
+    # The current-version pin moved to tests/test_classify_v5.py.
+    text = model_batch.system_prompt(g8.run_token(), prompts.load("classify-v4"))
     assert "|" in text and "JSON" not in text
     for code, category in model_batch.CATEGORY_CODES.items():
         assert f"{code} = {category}" in text
