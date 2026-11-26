@@ -1,0 +1,163 @@
+"""M6 B.4: the Windows Sandbox kit (plan Step 7, D40 (2)).
+
+The kit is three files in evals/sandbox: the .wsb settings, the host-side
+staging script and the script that runs inside the Sandbox. None of them can
+be exercised in CI (Sandbox needs a Windows Pro host with the feature on), so
+these tests pin the safety properties the plan and D40 ask for, by reading
+the files: networking off, the stage mapped read-only, one writable out
+folder, copy never move, nothing from %USERPROFILE% except the qwen3.5:4b
+manifest and the blobs it names, and the digest checked before any run.
+"""
+
+from __future__ import annotations
+
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+KIT = REPO / "evals" / "sandbox"
+WSB = KIT / "triage.wsb"
+STAGE = KIT / "stage.ps1"
+INSIDE = KIT / "inside.ps1"
+
+MODEL_DIGEST = "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"
+
+
+def _code(path):
+    """The script with its comment lines removed, so a comment that names a
+    forbidden command (to say it is not used) does not trip the checks."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+
+
+def _wsb():
+    return ET.parse(WSB).getroot()
+
+
+# --- the .wsb settings -------------------------------------------------------
+
+
+def test_the_kit_files_exist():
+    assert WSB.is_file() and STAGE.is_file() and INSIDE.is_file()
+
+
+def test_networking_is_off():
+    assert _wsb().findtext("Networking") == "Disable"
+
+
+def test_vgpu_clipboard_and_devices_are_off():
+    root = _wsb()
+    for setting in ("VGpu", "ClipboardRedirection", "AudioInput", "VideoInput",
+                    "PrinterRedirection"):
+        assert root.findtext(setting) == "Disable", setting
+
+
+def test_the_sandbox_gets_8_gb():
+    assert _wsb().findtext("MemoryInMB") == "8192"
+
+
+def test_exactly_two_folders_are_mapped_stage_read_only_and_out_writable():
+    folders = {
+        mapped.findtext("HostFolder"): mapped.findtext("ReadOnly")
+        for mapped in _wsb().iter("MappedFolder")
+    }
+    assert folders == {
+        r"C:\TriageSandbox\stage": "true",
+        r"C:\TriageSandbox\out": "false",
+    }
+
+
+def test_no_user_folder_is_mapped():
+    text = WSB.read_text(encoding="utf-8").lower()
+    assert r"c:\users" not in text
+    assert "%userprofile%" not in text
+
+
+def test_the_logon_command_runs_the_inside_script_from_the_read_only_stage():
+    command = _wsb().findtext("LogonCommand/Command")
+    assert command is not None
+    assert r"C:\stage\repo\evals\sandbox\inside.ps1" in command
+
+
+# --- the staging script (host side) -------------------------------------------
+
+
+def test_staging_never_deletes_moves_or_forces():
+    code = _code(STAGE)
+    for forbidden in (r"\bRemove-Item\b", r"\bMove-Item\b", r"\bri\b", r"\bdel\b",
+                      r"\berase\b", r"\brmdir\b", r"\brm\b", r"\bmv\b", r"\bmove\b",
+                      r"-Force\b", r"\bClear-Content\b", r"\bRename-Item\b"):
+        assert not re.search(forbidden, code, re.IGNORECASE), forbidden
+
+
+def test_staging_refuses_a_stage_that_is_not_empty():
+    code = _code(STAGE)
+    assert "not empty" in code
+    assert "exit" in code.lower() or "throw" in code.lower()
+
+
+def test_the_only_thing_read_from_the_profile_is_the_ollama_models_folder():
+    code = _code(STAGE)
+    uses = re.findall(r"\$env:USERPROFILE[^\s'\"]*", code, re.IGNORECASE)
+    assert uses, "the model files have to come from somewhere"
+    for use in uses:
+        assert use.lower().startswith(r"$env:userprofile\.ollama\models"), use
+    assert "$HOME" not in code and "~\\" not in code and "~/" not in code
+
+
+def test_only_the_qwen_manifest_and_the_blobs_it_names_are_copied():
+    code = _code(STAGE)
+    assert r"manifests\registry.ollama.ai\library\qwen3.5\4b" in code
+    # The blob list is read from the manifest's config and layers, not globbed.
+    assert ".config.digest" in code and ".layers" in code
+    assert "blobs\\*" not in code and "blobs/*" not in code
+
+
+def test_staging_checks_the_profile_copies_are_unchanged_afterwards():
+    code = _code(STAGE)
+    assert "Get-FileHash" in code
+    assert "copied-from-profile.txt" in code
+
+
+def test_the_downloaded_tools_are_pinned_and_verified():
+    code = _code(STAGE)
+    assert "0.13.5" in code      # uv, the version the repo is built with
+    assert "0.40.14" in code     # Ollama, the version the host runs
+    assert "sha256sum.txt" in code
+    assert ".sha256" in code
+    assert "--frozen" in code
+
+
+# --- inside the Sandbox -------------------------------------------------------
+
+
+def test_inside_checks_the_model_digest_before_any_run():
+    code = _code(INSIDE)
+    assert MODEL_DIGEST in code
+    digest_at = code.index(MODEL_DIGEST)
+    assert digest_at < code.index("evals.cli model")
+
+
+def test_inside_binds_ollama_to_loopback():
+    assert "127.0.0.1:11434" in _code(INSIDE)
+
+
+def test_inside_works_offline():
+    code = _code(INSIDE)
+    assert "UV_OFFLINE" in code and "--offline" in code and "--frozen" in code
+
+
+def test_inside_runs_the_whole_loop_on_a_fresh_fixture():
+    code = _code(INSIDE)
+    order = [code.index(step) for step in (
+        "evals.cli build", "evals.cli model", "evals.cli undo", "evals.cli score",
+    )]
+    assert order == sorted(order)
+
+
+def test_inside_never_deletes_or_moves():
+    code = _code(INSIDE)
+    for forbidden in (r"\bRemove-Item\b", r"\bMove-Item\b", r"\bri\b", r"\bdel\b",
+                      r"\berase\b", r"\brmdir\b", r"\brm\b", r"\bmv\b"):
+        assert not re.search(forbidden, code, re.IGNORECASE), forbidden
