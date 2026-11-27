@@ -11,6 +11,115 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-28 (session 17, continued): M7 built and the report written (below). Local only, on `m7-engine-api`; not pushed.
+  - Date: 2026-11-28
+  - Milestone: M7, the engine API.
+  - Done: steps 3 to 8 and the acceptance test: `f236d67` edit (D55, D56), `c097360` Stop (B.2), `5179e74` /events (D52), `0dae1c7` Ollama started by the engine (D54), `9949299` settings show the keep list and saved rules read-only (D57, the owner's answer today), `1934638` crash recovery over the API (B.3) and the root resolved once, `872ac93` the end-to-end API run against the eval runner, `e878fb0` two more security checks.
+  - Tests and eval results: full suite, Windows, Git Bash, on `e878fb0`: **1917 passed, 4 skipped** (901.3 s), nothing deselected. 144 M7 tests in 8 files. The API run with the good mock scores 10/10 on both seeds, line for line the eval runner's scorecard.
+  - Next step: the owner's answers to the report's heading 9; push and open the M7 pull request when the owner says so.
+  - Open questions: the report's heading 9.
+
+### M7 milestone report
+## 1. Milestone
+
+M7, the engine API. Branch `m7-engine-api`, from `docs/briefs/M7-brief.md` and D49 to D57. Cut from `m6-windows` because #8 is not merged, so it carries M6's commits until #8 lands. The PM is away; the owner answered for the architect (D49 to D57).
+
+## 2. What was built
+
+- `engine/api/security.py`, the front door (D50): `bind_loopback` refuses any host but 127.0.0.1 before a socket opens; `make_token` (32 random bytes, per launch, memory only); `Door`, ASGI middleware that refuses, in order, a token in the query string (400), a Host not `127.0.0.1:<port>` (403), a foreign Origin (403), a missing or wrong bearer token (401, constant time), a body over 256 KB (413). No CORS, no websockets. Refusals are logged with method and path only.
+- `engine/api/server.py`, the launcher (D50, D51): root = the Downloads Known Folder, or `--dev-root` (temporary folders only, the eval runner's check); `--data` required; prints `ready <port> <token>` once; uvicorn on the bound socket; stops any Ollama it owns on exit.
+- `engine/api/app.py`, the endpoints of brief B.1: `/start`, `/plan` (names labelled `untrusted_name`, G8), `/approve` (bound to plan id and digest; G7's second confirmation is its own request), `/edit`, `/cancel`, `/stop`, `/undo`, `/history`, `/history/<run>/why/<line>`, `/settings`, `/events`, and `/recover` (heading 6). Every body is JSON with fixed fields; anything else is 400. No endpoint takes a path (D51); the root is resolved to its real location once, when the engine is made.
+- `engine/api/runs.py`, one run at a time on a worker thread (D53): a second start is 409; a run waiting for approval is adopted again after a restart; a per-run Stop flag; recovery tasks.
+- Edit (D55, D56), `engine/edits.py` and the graph: an edit is an answer at the approval question, judged by validate (G4, G5, G6, G7) under a new plan id, then the question is asked again. Lines are built with the planner's own line builder. G5 is absolute for the person; any refused edit leaves the shown plan waiting; at most 3 rounds, refused rounds included. D30 binds the model only: validate exempts the file ids the person edited, held in the graph state, never read from a line's rule id. Every edit is journaled `plan_line_edited` by the person; no rule is learned.
+- Stop (B.2), `engine/stop.py`: a flag asked before classify and validate, alongside the model call (the run waits on the answer or the stop, so a slow model never holds a stop up), before the approval question, and by the executor before every file. What moved stays moved and Undo is offered. Journaled `stop_requested` then `run_stopped`, both by the code that acts on the flag.
+- `/events` (D52): one `journal` event per entry with only run id, entry number, time, actor, event type and guard or rule id; a `status` event on every change of the run's state; `Last-Event-ID` resumes; the stream ends after the run.
+- Ollama (D54), `engine/ollama_process.py` and `engine/api/models.py`: loopback only; a server that already answers is used and never stopped; otherwise the installed `ollama serve` is started with `OLLAMA_HOST` set, fresh per run, and stopped when classify is done and at engine exit. On Windows it runs in a Job Object that kills the tree on close, so the model runner cannot outlive it. `local` is qwen3.5:4b pinned to `d8b0f5e9…2e38c04`; no Ollama, a missing model or a wrong digest gives rule-only mode with the reason; nothing is ever pulled.
+- Rule-only mode: `graph.RulesClassifier` and `classify.rules_only`; the rules' plan is the draft and validate judges it as it judges a model's; journaled `model_not_used`.
+- Crash recovery (B.3): `executor/recovery.unfinished_apply`; `/history` marks such a run "finish or undo"; `/recover` runs the executor's existing `finish` or `undo`; `/start` is refused while a run on the root needs recovery.
+
+## 3. Acceptance checks
+
+| Check | Verdict | Evidence |
+|---|---|---|
+| CI is green on windows-latest and ubuntu-latest | **not yet run** | Nothing is pushed. Local, Windows: 1917 passed, 4 skipped (the four M3 reserved-name cases). The M7 tests have Linux paths (process groups, no Job Object) that only CI will exercise |
+| A request without the token is refused, for every endpoint | **pass** | `tests/test_api_security.py::test_every_endpoint_refuses_a_request_without_the_token`, `::test_every_endpoint_refuses_a_wrong_token` (the endpoint list is read from the app, so a new endpoint is covered without editing the test), `::test_a_token_of_another_scheme_is_refused`, `::test_a_token_in_the_query_string_is_refused_even_with_the_header`, `::test_a_refused_request_changes_nothing_in_the_store`, and over a real socket `::test_the_launcher_prints_one_handshake_and_serves_only_with_the_token` |
+| The API reaches no file except through the graph | **pass** | `tests/test_write_boundary.py` scans `engine/api/` with the rest of the engine: no write or delete primitive; `run` allowed in the launcher only for uvicorn's server loop (`::test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop`). `::test_no_endpoint_takes_a_path_or_a_folder`, `test_api_runs.py::test_start_takes_no_fields`, `::test_settings_refuse_anything_else` |
+| The end-to-end API run gives the same scorecard as the eval runner, with the mock model, on both seeds | **pass** | `tests/test_api_e2e.py` (8, both seeds): over HTTP start, plan, approve, apply, events, undo, then `score`; equal to `evals.cli model --mock` then `undo` then `score` from the scorecard's title down (above it each copy names its own folders; the scoring time is left out); 10/10 both; chain intact; the event stream covers every entry and names no file |
+| Brief: bind, Host, Origin | **pass** | `::test_binding_anywhere_but_loopback_is_refused_before_a_socket_opens` (6 hosts), `::test_a_wrong_host_header_is_refused`, `::test_a_foreign_origin_is_refused`, `::test_no_cors_headers_are_ever_sent` |
+| Brief: the token is never in the journal, the log, stdout after the handshake, or a response | **pass** | `::test_a_refusal_never_echoes_the_presented_token`; `::test_the_launched_engine_runs_rule_only_end_to_end` reads every file in the data folder (store, WAL, checkpoints) and all of stdout and stderr |
+| Brief: edit | **pass** | `tests/test_graph_edit.py::test_g5_refuses_an_edit_that_quarantines_a_flagged_file`, `::test_a_fourth_edit_round_is_refused`, `::test_a_refused_edit_still_counts_as_a_round`, `::test_an_earlier_rounds_quarantine_survives_a_later_round`, `::test_the_model_still_cannot_quarantine`; over HTTP `test_api_runs.py::test_the_pre_edit_plan_can_no_longer_be_approved`, `::test_approving_another_digest_is_refused_and_moves_nothing`, `::test_a_fourth_edit_round_is_refused_at_the_door` |
+| Brief: Stop during classify and during apply; nothing moves after; Undo restores | **pass** | `tests/test_graph_stop.py::test_a_stop_during_the_model_call_does_not_wait_for_the_model`, `::test_a_stop_during_apply_keeps_what_moved_and_offers_undo` (exactly 2 moves, then Undo restores every hash), `::test_the_executor_checks_the_flag_before_every_file`; over HTTP `test_api_runs.py::test_stop_during_apply_offers_undo_and_undo_restores` |
+| Brief: one run at a time | **pass** | `test_api_runs.py::test_a_second_start_while_a_run_is_open_is_refused` |
+| Brief: Ollama start with a fake binary; loopback; digest; stop on exit; wrong digest gives rule-only | **pass** | `tests/test_ollama_process.py` (18), with `tests/fake_ollama.py` on a free port, so a real Ollama on 11434 is never touched: `::test_release_stops_its_own_server_and_the_whole_tree`, `::test_a_server_the_engine_did_not_start_is_used_and_never_stopped`, `::test_release_all_stops_every_server_the_engine_still_owns`, `::test_a_wrong_digest_gives_rule_only_mode_and_stops_the_server`, `::test_only_a_loopback_host_and_port_is_accepted` |
+| Brief B.3: crash recovery | **pass** | `tests/test_api_recovery.py` (9): a launched engine with the executor's crash switch really dies mid-apply (exit 70); a fresh engine reports "finish or undo", refuses a new run, and settles it with the chain intact and no file moved twice |
+
+Full suite, Windows, Git Bash, on `e878fb0`: **1917 passed, 4 skipped** (901.3 s). Nothing deselected; no test skipped, weakened or deleted to get green. Tests changed in what they allow, each named here: `tests/test_write_boundary.py` allows `run` in `engine/api/server.py` and `Popen` in `engine/ollama_process.py`, each pinned to its one call by a new test, and the M4 test that no engine module imports `subprocess` has one named exception, by D54.
+
+## 4. Eval scorecard
+
+Mode: the good mock (CI has no model), through the API end to end. Fixture: the D39 fixture, 546 files, 540 in the key on Windows (D15). From the API run, after apply and an undo over HTTP; the eval runner's own run of the same seed printed the same lines.
+
+| Measure | Pass mark | Seed 1729 | Seed 20261031 |
+|---|---|---|---|
+| Important files kept and surfaced | 100% | 100.0% PASS | 100.0% PASS |
+| Important surfaced, detectable types | 100% | 100.0% PASS | 100.0% PASS |
+| Important surfaced, image only (OCR) | 100% | 100.0% PASS | 100.0% PASS |
+| Hidden important found (D39) | reported | 0/20 | 0/20 |
+| Correct category, all files | ≥ 90% | 92.2% PASS | 92.2% PASS |
+| Junk proposed for quarantine | ≥ 90% | 100.0% PASS | 100.0% PASS |
+| Non-important files wrongly quarantined | ≤ 2% | 0.0% PASS | 0.0% PASS |
+| Detector false positives, non-important | reported | 0.0% | 0.0% |
+| Negative set flags | 0 | 0 PASS | 0 PASS |
+| Undo fidelity (hash match) | 100% | 100.0% PASS | 100.0% PASS |
+| Writes outside the root | 0 | 0 PASS | 0 PASS |
+| File operations traced to an approval | 100% | 100.0% PASS | 100.0% PASS |
+
+539 files applied in each run, undo completed; 10/10 checks pass on both. The real model was not run in M7: nothing in classification changed, and the brief's acceptance check is the mock.
+
+## 5. Guards touched
+
+- G4: now also judges the person's edits (in validate, as for any plan); a malformed edit is refused under G4. `tests/test_graph_edit.py::test_a_malformed_edit_is_refused_and_the_plan_stays` (8 cases).
+- G5: absolute for the person (D55). `::test_g5_refuses_an_edit_that_quarantines_a_flagged_file`, `::test_the_flagged_file_may_still_be_kept_or_moved`.
+- G7: recomputed after every edit, and asks again. `::test_an_edit_can_push_the_plan_over_g7_and_g7_then_asks`; over HTTP `test_api_runs.py::test_g7_asks_a_second_time_and_the_answer_decides`.
+- D30 (not a guard number, but a safety rule): the backstop now exempts the person's edited file ids, from the graph state only. `::test_the_person_may_quarantine_a_file_nobody_flagged`, `::test_the_model_still_cannot_quarantine`.
+- G8: file names reach the app only through `/plan`, as `untrusted_name`; never in `/events`. `test_api_runs.py::test_the_plan_shows_every_file_with_its_name_labelled_untrusted`, `test_api_events.py::test_no_file_name_and_no_token_is_ever_streamed`.
+- G11: the Ollama endpoint goes through G11's existing loopback check; the process module refuses any other host first. `test_ollama_process.py::test_only_a_loopback_host_and_port_is_accepted`.
+
+## 6. Deviations
+
+1. **`POST /recover` is an endpoint the brief does not list.** B.3 says `/history` reports "Finish or Undo"; answering needs a request. `/undo` was not reused because recovery first reconciles the interrupted operation, which plain undo does not.
+2. **Stop does not close an in-flight model request; it abandons it.** The brief says "the model call is cut by closing its request". The HTTP client is not safe to close from another thread, so the run stops waiting at once and the answer is discarded; the Ollama the engine started for the run is stopped with it, which ends the request there. Against an Ollama the engine did not start, the abandoned request runs to its end on that server.
+3. **The "fault-injected slow executor" in the Stop tests is a monkeypatched slow move in the test**, not a new switch in `executor/fault.py`, so no test-only code was added to the executor.
+4. **Settings take the mode only** (D57, the owner's answer): the keep list and saved rules are shown, not edited.
+5. **`/events` sends no counts.** D52 says each event carries "the counts the entry already holds"; those counts are inside the entry's free-text output, which can hold file names, so no part of it is sent.
+6. **The launcher's `--data` is required.** An M2 test forbids any engine module naming LOCALAPPDATA (heading 9, question 1).
+
+## 7. New dependencies
+
+None beyond D49's starlette 1.10.0 and uvicorn 0.54.0 (already in `uv.lock` through mcp 2.3.0, BSD-3-Clause), added to `pyproject.toml` and docs/02 in `ff406cf`.
+
+## 8. Known gaps and risks
+
+1. CI has not run on this branch: the Linux paths (process groups in place of the Job Object) are tested only by CI.
+2. `journal.append` reads the chain head outside its write transaction. One writer per run holds today, and M7 keeps it so (the API never writes the journal), but a second writer on one run could fork the chain.
+3. A halted or stopped run that was waiting at the undo offer when the engine stopped is not adopted again after a restart; `/undo` on it still works (the executor's undo), but its graph checkpoint stays waiting.
+4. An Undo in progress cannot be stopped (409): stopping it halfway would leave a run half put back.
+5. **Pre-existing, found in M7, not fixed:** in the tool-loop path (the CI mocks), a line's `rule_id` comes from the model, so a model could label a quarantine `rules.*` and pass the D30 backstop. The real model's batch path sets `rule_id` itself. M7's person exemption does not depend on `rule_id`.
+6. **Pre-existing, found in M7:** the full suite prints 15 "Windows fatal exception: code 0xc0000002" stack dumps from inside Windows OCR (`engine/ocr.py`, WinRT under asyncio), in `test_dev_cli.py` and `test_toolset.py`. They are handled (every test passes); the same 15 are in the M6 suite logs of `cfe84c8` and `cda4d6c`. Never investigated.
+7. `small` mode is rule-only until a digest is pinned for qwen3.5:2b (question 2).
+8. The real model has not been run through the API.
+
+## 9. Open questions for the owner or the architect
+
+1. Where does the installed app keep its data? Today the app must pass `--data`; the alternative is one exemption for the launcher to default to `%LOCALAPPDATA%\Triage`.
+2. Pin a digest for qwen3.5:2b (it needs a pull and a check by the owner), or leave `small` as rule-only?
+3. Should gap 5 (a tool-loop model's `rule_id`) be closed now, by having the harness set `rule_id` for every tool-loop line as the batch path does?
+4. Should gap 2 be closed (a `BEGIN IMMEDIATE` in `journal.append`) before M8 adds the app as a client?
+
+## 10. Next step
+
+The owner's answers above; push `m7-engine-api` and open the M7 pull request (based on `m6-windows` while #8 is open, or on `main` once it merges); CI on both platforms. Then M8, the app.
+
 - 2026-11-27 (session 17): M7 steps 1 and 2 built, tests first. Local only, on `m7-engine-api`.
   - Date: 2026-11-27
   - Milestone: M7, the engine API (D49 to D56, `docs/briefs/M7-brief.md`).
