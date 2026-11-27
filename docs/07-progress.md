@@ -118,7 +118,7 @@ Questions 3 and 4 of the first draft (the tool-loop `rule_id` and the journal's 
 
 ## 10. Next step
 
-The owner's answers above; push `m7-engine-api` and open the M7 pull request (based on `m6-windows` while #8 is open, or on `main` once it merges); CI on both platforms. Then M8, the app.
+CI on both platforms on this pull request (based on `m6-windows` while #8 is open; retargeted to `main` once it merges); the review of #8 and of this one; the owner's answers above. Then M8, the app.
 
 - 2026-11-27 (session 17): M7 steps 1 and 2 built, tests first. Local only, on `m7-engine-api`.
   - Date: 2026-11-27
