@@ -1,6 +1,6 @@
-# M7 brief (DRAFT): the engine API
+# M7 brief: the engine API
 
-**Status: a draft by Claude Code, 2026-11-27, for the owner acting for the architect while the PM is away. Nothing here is decided until the owner approves it. No M7 code is written before that.** Every "Proposed" item below needs a yes, a change or a no. Branch: `m7-engine-api`, cut from `m6-windows` because M6 (pull request #8) is not merged; it is rebased onto `main` once #8 merges. One pull request, not merged by Claude Code.
+**Status: drafted by Claude Code on 2026-11-27 and approved the same day by the owner, acting for the architect while the PM is away; to be confirmed by the architect at the M7 review.** The proposals below are recorded in docs/04 as D49 to D56 with the owner's answers (the answers to the open questions are at the end). Branch: `m7-engine-api`, cut from `m6-windows` because M6 (pull request #8) is not merged; it is rebased onto `main` once #8 merges. One pull request, not merged by Claude Code.
 
 ## Part A: decisions to record first (docs/04), once approved
 
@@ -55,9 +55,9 @@
 ## Out of scope
 The app (M8), the installer and signing (M9), the cloud model, a CLI, background or scheduled runs, model pulls.
 
-## Open questions for the owner (answer before Part A is recorded)
-1. D49: starlette and uvicorn (a), or the standard library (b)?
-2. D54: may the engine start Ollama itself? One server per engine, or a fresh one per run?
-3. Edit: may the person quarantine a file the detectors flagged, if they choose to? docs/03 says G5 is absolute ("can never be quarantined"); this draft keeps it absolute for the person too.
-4. Rules: should M7 learn a rule when the person makes the same edit twice (docs/03, Memory), or only store edits and leave learning to a later milestone?
-5. Start M7 now on a branch cut from `m6-windows`, or wait until #8 is reviewed? The M6 timing escalation could change the classify node, which M7 drives but does not change.
+## Open questions, answered by the owner on 2026-11-27
+1. D49: starlette and uvicorn. sse-starlette is not needed (D49).
+2. D54: yes, a fresh server for each run; a server the engine did not start is never stopped.
+3. Edit: no, G5 is absolute for the person too (D55).
+4. Rules: store and journal edits only; no learning in M7 (D56).
+5. Start now, on the branch cut from `m6-windows` ("continue on the next phases").

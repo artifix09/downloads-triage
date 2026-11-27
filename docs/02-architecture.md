@@ -26,7 +26,7 @@ Other components:
 - Services used by every node: policy (versioned), detectors, budget meter, checkpointer, journal writer, memory store.
 
 ## Allowed dependencies
-Engine: langgraph, langchain-core, langchain-ollama, langchain-mcp-adapters, mcp (the MCP Python SDK, over stdio; in use from M4, version 2.3), a SQLite checkpointer for LangGraph, a Windows OCR binding (pywinrt 3.2.1: winrt-runtime, winrt-Windows.Media.Ocr, winrt-Windows.Graphics.Imaging, winrt-Windows.Storage.Streams, winrt-Windows.Foundation, winrt-Windows.Foundation.Collections and winrt-Windows.Globalization, MIT, pinned with the marker `sys_platform == 'win32'`; approved 2026-11-14, D40), pypdf (PDF text for the detectors and peek_file; approved 2026-10-30, D21), pytest.
+Engine: langgraph, langchain-core, langchain-ollama, langchain-mcp-adapters, mcp (the MCP Python SDK, over stdio; in use from M4, version 2.3), a SQLite checkpointer for LangGraph, a Windows OCR binding (pywinrt 3.2.1: winrt-runtime, winrt-Windows.Media.Ocr, winrt-Windows.Graphics.Imaging, winrt-Windows.Storage.Streams, winrt-Windows.Foundation, winrt-Windows.Foundation.Collections and winrt-Windows.Globalization, MIT, pinned with the marker `sys_platform == 'win32'`; approved 2026-11-14, D40), pypdf (PDF text for the detectors and peek_file; approved 2026-10-30, D21), starlette 1.10.0 and uvicorn 0.54.0 (the engine API on 127.0.0.1, only in engine/api/; approved 2026-11-27, D49), pytest.
 App: tauri 2, react, typescript.
 Anything else needs approval. Record it in docs/04-decisions.md.
 
