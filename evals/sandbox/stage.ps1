@@ -148,6 +148,19 @@ foreach ($item in $copied) {
 }
 Set-Content -LiteralPath (Join-Path $Stage 'copied-from-profile.txt') -Value $log -Encoding utf8
 
+# Ollama reports the registry digest in /api/tags only when the model's
+# manifests-v2 entry exists; without it, it reports the local manifest file's
+# hash, and inside.ps1 stops at the digest check. That entry is byte for byte
+# the manifest's manifest.list.v2+json layer, which is staged and checked
+# above, so it is rebuilt from the stage: nothing more is read from the profile.
+$listLayers = @($manifest.layers | Where-Object { $_.mediaType -eq 'application/vnd.ollama.manifest.list.v2+json' })
+if ($listLayers.Count -ne 1) { throw "the manifest does not name exactly one manifest.list.v2+json layer" }
+$listBlob = Join-Path $stageModels ("blobs\" + ($listLayers[0].digest -replace ':', '-'))
+$v2Entry = Join-Path $stageModels 'manifests-v2\ollama.com\library\qwen3.5\4b'
+New-Item -ItemType Directory -Path (Split-Path -Parent $v2Entry) | Out-Null
+Copy-Item -LiteralPath $listBlob -Destination $v2Entry
+if ((Get-Sha256 $v2Entry) -ne $listLayers[0].digest.Substring(7)) { throw "the manifests-v2 entry does not match its blob" }
+
 # --- 6. Windows OCR's en-US language pack (D48), copied ----------------------
 # Windows Sandbox ships with an empty C:\Windows\OCR and cannot add the OCR
 # language feature offline. This one Microsoft file is the only thing read

@@ -334,3 +334,29 @@ def test_inside_copies_the_pack_without_overwriting():
     for line in copies:
         assert line.startswith("[System.IO.File]::Copy(") and line.endswith("$false)"), line
     assert "Copy-Item" not in "\n".join(copies)
+
+
+# --- the model's manifests-v2 entry, rebuilt from a staged blob ---------------
+# The third Sandbox run stopped at the digest check: Ollama 0.40.14 reports the
+# registry digest (d8b0f5e9...) only when manifests-v2\ollama.com\...\4b exists;
+# without it, /api/tags gives the local manifest file's hash (e0b8c85c...). That
+# file is byte for byte the manifest's manifest.list.v2+json layer, which is
+# already staged, so it is rebuilt from the stage and nothing more is read from
+# the profile (D40 (2) unchanged).
+
+V2_REL = r"manifests-v2\ollama.com\library\qwen3.5\4b"
+
+
+def test_staging_rebuilds_the_manifest_list_entry_from_the_staged_blob():
+    code = _code(STAGE)
+    assert V2_REL in code
+    assert "application/vnd.ollama.manifest.list.v2+json" in code
+    lines = [line for line in code.splitlines() if "manifests-v2" in line or "$listBlob" in line]
+    assert lines
+    for line in lines:
+        assert "$ProfileModels" not in line and "USERPROFILE" not in line, line
+
+
+def test_the_manifest_list_entry_is_built_after_the_blob_copies_are_checked():
+    code = _code(STAGE)
+    assert code.index("copied-from-profile.txt") < code.index(V2_REL)
