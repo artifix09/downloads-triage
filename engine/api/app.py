@@ -68,6 +68,12 @@ async def _body(request, fields):
         if kind is list:
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise BadRequest(f"{name} must be a list of strings")
+        elif kind is dict:
+            # A non-empty list of objects; what is in each one is the graph's
+            # to judge (engine/edits.py), so a refusal there is journaled.
+            if not isinstance(value, list) or not value or not all(
+                    isinstance(v, dict) for v in value):
+                raise BadRequest(f"{name} must be a non-empty list of objects")
         elif not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
             raise BadRequest(f"{name} has the wrong type")
     return data
@@ -88,6 +94,16 @@ def _guarded(handler):
         except runs.NotWaiting as not_waiting:
             return _error(409, str(not_waiting))
     return endpoint
+
+
+def _plan_for_why(conn, run_id):
+    """The plan a line number refers to: the approved one, or else the last
+    plan the person was shown. Drafts and refused edits were never shown."""
+    shown = [plan_id for plan_id in store.plan_ids_for_run(conn, run_id)
+             if store.get_plan(conn, plan_id)["status"] not in
+             (store.PLAN_DRAFT, store.PLAN_REFUSED)]
+    approved = [plan_id for plan_id in shown if store.approval_for_plan(conn, plan_id)]
+    return (approved or shown or [None])[-1]
 
 
 def not_built(request):
@@ -174,6 +190,21 @@ def create_app(context, *, token, port, origins=()):
             run_id = manager.answer(decision, expect=(graph.WAITING_G7,), task="approve")
         return JSONResponse({"run_id": run_id}, status_code=202)
 
+    async def edit(request):
+        body = await _body(request, {"plan_id": (str, True), "digest": (str, True),
+                                     "edits": (dict, True)})
+        waiting = manager.waiting()
+        if waiting is None or waiting[1].get("waiting_for") != graph.WAITING_APPROVAL:
+            raise runs.NotWaiting("no plan is waiting for approval")
+        _, shown = waiting
+        if body["plan_id"] != shown["plan_id"] or body["digest"] != shown["digest"]:
+            return _error(409, "that is not the plan that is waiting; read it again")
+        if manager.edit_rounds() >= graph.MAX_EDIT_ROUNDS:
+            return _error(409, f"at most {graph.MAX_EDIT_ROUNDS} edit rounds per run")
+        run_id = manager.answer(graph.EDIT, expect=(graph.WAITING_APPROVAL,), task="edit",
+                                edits=body["edits"])
+        return JSONResponse({"run_id": run_id}, status_code=202)
+
     async def cancel(request):
         # At approval or G7: nothing moves. At the undo offer after a halt: the
         # person keeps things as they are, and the run ends as halted. Either
@@ -218,8 +249,8 @@ def create_app(context, *, token, port, origins=()):
         try:
             if not run_on_this_root(conn, run_id):
                 return _error(404, "no such run on this folder")
-            plan_id = f"{run_id}-plan"
-            line = next((row for row in store.plan_lines(conn, plan_id)
+            plan_id = _plan_for_why(conn, run_id)
+            line = None if plan_id is None else next((row for row in store.plan_lines(conn, plan_id)
                          if row["line_no"] == line_no), None)
             if line is None:
                 return _error(404, "no such line")
@@ -245,7 +276,7 @@ def create_app(context, *, token, port, origins=()):
         Route("/start", _guarded(start), methods=["POST"]),
         Route("/plan", _guarded(plan), methods=["GET"]),
         Route("/approve", _guarded(approve), methods=["POST"]),
-        Route("/edit", not_built, methods=["POST"]),
+        Route("/edit", _guarded(edit), methods=["POST"]),
         Route("/cancel", _guarded(cancel), methods=["POST"]),
         Route("/stop", not_built, methods=["POST"]),
         Route("/undo", _guarded(undo), methods=["POST"]),

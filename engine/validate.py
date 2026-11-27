@@ -77,10 +77,13 @@ def _changed(conn, run_id, line, guard_id, why):
     )
 
 
-def _backstop(conn, run_id, lines, floor):
+def _backstop(conn, run_id, lines, floor, person_ids=frozenset()):
     out, changed = [], 0
     for line in lines:
-        if not _is_rule_line(line) and (
+        # D30 binds the model. A line the person edited is exempt, and which
+        # lines those are comes from the harness (`person_ids`), never from a
+        # line's own rule id, which a model in the tool loop can write.
+        if not _is_rule_line(line) and line.get("file_id") not in person_ids and (
             line.get("action") == "quarantine" or line.get("category") == rules_planner.QUARANTINE
         ):
             line = g6.to_needs_your_look(line, D30_REASON)
@@ -95,11 +98,13 @@ def _backstop(conn, run_id, lines, floor):
     return out, changed
 
 
-def validate(conn, run_id, root, plan_id, lines, events, *, policy_=None):
+def validate(conn, run_id, root, plan_id, lines, events, *, policy_=None,
+             person_ids=frozenset()):
     policy_ = policy_ or policy_module.DEFAULT
 
     journal_events(conn, run_id, events)
-    lines, changed = _backstop(conn, run_id, list(lines), policy_.confidence_floor)
+    lines, changed = _backstop(conn, run_id, list(lines), policy_.confidence_floor,
+                               person_ids)
 
     scan_ids = {row["scan_id"] for row in store.scan_files(conn, run_id)}
     refusals = g4.check(lines, policy_=policy_, known_file_ids=scan_ids)

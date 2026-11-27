@@ -94,6 +94,8 @@ class RunManager:
             "stop_reason": values.get("stop_reason"),
             "error": current.error,
             "undo": current.undo,
+            "edit_rounds": values.get("edit_rounds", 0),
+            "last_edit": values.get("last_edit"),
         }
 
     def _busy(self):
@@ -138,7 +140,14 @@ class RunManager:
                 self.context.data_dir, self.context.root, run_id, deps))
             return run_id
 
-    def answer(self, decision, *, expect, task):
+    def edit_rounds(self):
+        with self._lock:
+            current = self._current
+            if current is None or current.status is None:
+                return 0
+            return current.status.state.get("edit_rounds", 0)
+
+    def answer(self, decision, *, expect, task, edits=None):
         """Answer the run's question. `expect` is the question it must be."""
         with self._lock:
             current = self._current
@@ -150,7 +159,7 @@ class RunManager:
             current.error = None
             self._spawn(current, lambda: graph.resume(
                 self.context.data_dir, current.run_id, current.deps, decision,
-                by="the person"))
+                by="the person", edits=edits))
             return current.run_id
 
     def undo(self, run_id, file_ids=None):

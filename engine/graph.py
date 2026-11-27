@@ -39,6 +39,7 @@ from typing import Any, Callable, Optional, TypedDict
 from engine import (
     agent_loop,
     classify as classify_module,
+    edits as edits_module,
     flagging,
     gateway,
     journal,
@@ -79,6 +80,12 @@ MODEL_IS_DOWN = classify_module.MODEL_IS_DOWN
 APPROVE = "approve"
 CONFIRM = "confirm"
 UNDO = "undo"
+# M7 (D55, D56): an edit is an answer at the approval question.
+EDIT = "edit"
+PLAN_LINE_EDITED = "plan_line_edited"
+EDIT_REFUSED = "edit_refused"
+PERSON_RULE = edits_module.PERSON_RULE
+MAX_EDIT_ROUNDS = edits_module.MAX_EDIT_ROUNDS
 
 
 class RunExists(Exception):
@@ -101,6 +108,10 @@ class State(TypedDict, total=False):
     tokens: int
     classify_stats: dict
     applied: dict
+    edits: Optional[dict]
+    edit_rounds: int
+    person_ids: list
+    last_edit: Optional[dict]
 
 
 @dataclass
@@ -247,10 +258,54 @@ def _build(deps, saver):
             update.update(status=STOPPED, stop_reason=result.stop_reason, plan_id=None)
         return update
 
+    def edit_round(state, conn):
+        """One edit round (D55): build, journal, validate under a new plan id.
+        A refusal keeps the plan shown before the edit as the plan waiting."""
+        run_id = state["run_id"]
+        items = state["edits"]["items"]
+        rounds = state.get("edit_rounds", 0) + 1
+
+        def refused(reason, guard_id, **extra):
+            journal.append(
+                conn, run_id, actor="guard", event=EDIT_REFUSED, rule_or_guard_id=guard_id,
+                input_=state["plan_id"],
+                output_=f"{reason[:300]}; the plan shown before the edit is still the plan",
+            )
+            return {"edits": None, "last_edit": {"accepted": False, "reason": reason[:300]},
+                    **extra}
+
+        if rounds > MAX_EDIT_ROUNDS:
+            return refused(f"at most {MAX_EDIT_ROUNDS} edit rounds per run (docs/03)",
+                           "docs/03")
+        current = [dict(row) for row in store.plan_lines(conn, state["plan_id"])]
+        try:
+            lines, edited, notes = edits_module.build(conn, run_id, current, items)
+        except edits_module.EditRefused as error:
+            return refused(str(error), "G4", edit_rounds=rounds)
+        for file_id, note in notes:
+            journal.append(conn, run_id, actor="person", event=PLAN_LINE_EDITED,
+                           input_=file_id, output_=note)
+        person_ids = frozenset(state.get("person_ids") or ()) | edited
+        new_plan = f"{run_id}-plan-e{rounds}"
+        result = validate.validate(
+            conn, run_id, state["root"], new_plan, lines, (), policy_=policy_,
+            person_ids=person_ids,
+        )
+        if result.stop_reason:
+            guard_id = "G5" if result.stop_reason.startswith("G5") else "G4"
+            return refused(result.stop_reason, guard_id, edit_rounds=rounds)
+        return {
+            "edits": None, "edit_rounds": rounds, "person_ids": sorted(person_ids),
+            "plan_id": new_plan, "digest": result.digest, "g7": result.volume.as_dict(),
+            "last_edit": {"accepted": True, "reason": None, "edited": len(notes)},
+        }
+
     def validate_node(state):
         run_id = state["run_id"]
         with _Conn(state) as conn:
             _enter(conn, run_id, "validate")
+            if state.get("edits") is not None:
+                return edit_round(state, conn)
             lines = [dict(row) for row in store.plan_lines(conn, state["draft_id"])]
             result = validate.validate(
                 conn, run_id, state["root"], state["plan_id"], lines, (), policy_=policy_
@@ -271,7 +326,13 @@ def _build(deps, saver):
             "digest": state["digest"],
             "g7": state["g7"],
         }
-        decision, by = _decision(interrupt(shown))
+        answer = interrupt(shown)
+        decision, by = _decision(answer)
+        if decision == EDIT:
+            # No side effect here: validate builds, judges and journals the
+            # edit, then the graph comes back to ask again.
+            items = answer.get("edits") if isinstance(answer, dict) else None
+            return {"edits": {"items": items if isinstance(items, list) else []}}
         g7_decision = None
         if decision == APPROVE and state["g7"]["over"]:
             g7_decision, _ = _decision(interrupt({**shown, "waiting_for": WAITING_G7}))
@@ -363,6 +424,8 @@ def _build(deps, saver):
         return "done" if state.get("status") == STOPPED else "approve"
 
     def after_approve(state):
+        if state.get("edits") is not None:
+            return "validate"
         return "apply" if state.get("approval_id") and not state.get("status") else "done"
 
     def after_apply(state):
@@ -379,7 +442,7 @@ def _build(deps, saver):
     builder.add_edge("scan", "classify")
     builder.add_conditional_edges("classify", after_classify, ["validate", "done"])
     builder.add_conditional_edges("validate", after_validate, ["approve", "done"])
-    builder.add_conditional_edges("approve", after_approve, ["apply", "done"])
+    builder.add_conditional_edges("approve", after_approve, ["apply", "done", "validate"])
     builder.add_conditional_edges("apply", after_apply, ["undo", "done"])
     builder.add_edge("undo", "done")
     builder.add_edge("done", END)
@@ -454,14 +517,18 @@ def start(data_dir, root, run_id, deps):
         return _status(graph, run_id)
 
 
-def resume(data_dir, run_id, deps, decision, *, by="the person"):
-    """Answer the question the run is waiting on: approve, confirm, cancel, undo."""
+def resume(data_dir, run_id, deps, decision, *, by="the person", edits=None):
+    """Answer the question the run is waiting on: approve, confirm, cancel,
+    undo, or edit (with `edits`, at the approval question only)."""
     from langgraph.types import Command
 
     with _Graph(data_dir, deps) as graph:
         if not _status(graph, run_id).waiting_for:
             raise ValueError(f"run {run_id!r} is not waiting for an answer")
-        graph.invoke(Command(resume={"decision": decision, "by": by}), _config(run_id))
+        answer = {"decision": decision, "by": by}
+        if edits is not None:
+            answer["edits"] = edits
+        graph.invoke(Command(resume=answer), _config(run_id))
         return _status(graph, run_id)
 
 

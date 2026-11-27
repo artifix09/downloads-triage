@@ -376,3 +376,79 @@ def test_keeping_things_as_they_are_at_a_halt_frees_the_engine(halting, client, 
     assert now["status"] == graph.HALTED
     assert manifest(root) == partly
     start(client)
+
+
+# Edit (D55, D56): an answer at the approval question, bound to the plan shown.
+
+
+def edit(client, plan, edits):
+    return client.post("/edit", headers=AUTH, json={
+        "plan_id": plan["plan_id"], "digest": plan["digest"], "edits": edits})
+
+
+def line_for(plan, name):
+    return next(line for line in plan["lines"] if line["untrusted_name"] == name)
+
+
+def test_an_edit_shows_a_new_plan_with_the_change(client):
+    start_and_wait(client)
+    plan = the_plan(client)
+    n = line_for(plan, "notes.txt")["line_no"]
+    assert edit(client, plan, [{"line_no": n, "action": "move", "category": "Important",
+                                "subfolder": "Work"}]).status_code == 202
+    now = wait_for(client, waiting_for(graph.WAITING_APPROVAL))
+    assert now["last_edit"]["accepted"] is True and now["edit_rounds"] == 1
+    again = the_plan(client)
+    assert again["digest"] != plan["digest"]
+    line = line_for(again, "notes.txt")
+    assert (line["category"], line["target"]) == ("Important", "Important/Work/notes.txt")
+
+
+def test_the_pre_edit_plan_can_no_longer_be_approved(client, root):
+    before = manifest(root)
+    start_and_wait(client)
+    plan = the_plan(client)
+    edit(client, plan, [{"line_no": line_for(plan, "song.mp3")["line_no"], "action": "keep"}])
+    wait_for(client, waiting_for(graph.WAITING_APPROVAL))
+    assert approve(client, plan).status_code == 409
+    assert edit(client, plan, [{"line_no": 1, "action": "keep"}]).status_code == 409
+    assert manifest(root) == before
+
+
+def test_a_refused_edit_is_reported_and_the_plan_stays(client):
+    start_and_wait(client)
+    plan = the_plan(client)
+    assert edit(client, plan, [{"line_no": 999, "action": "keep"}]).status_code == 202
+    now = wait_for(client, waiting_for(graph.WAITING_APPROVAL))
+    assert now["last_edit"]["accepted"] is False
+    assert the_plan(client)["digest"] == plan["digest"]
+
+
+@pytest.mark.parametrize("edits", [[], "keep", [1, 2], None])
+def test_an_edit_body_of_the_wrong_shape_is_refused(client, edits):
+    start_and_wait(client)
+    plan = the_plan(client)
+    assert edit(client, plan, edits).status_code == 400
+
+
+def test_a_fourth_edit_round_is_refused_at_the_door(client):
+    start_and_wait(client)
+    n = line_for(the_plan(client), "notes.txt")["line_no"]
+    for category in ("Documents", "Other", "Documents"):
+        assert edit(client, the_plan(client),
+                    [{"line_no": n, "action": "move", "category": category}]).status_code == 202
+        wait_for(client, waiting_for(graph.WAITING_APPROVAL))
+    assert edit(client, the_plan(client), [{"line_no": n, "action": "keep"}]).status_code == 409
+
+
+def test_why_answers_from_the_edited_plan_after_approval(client):
+    run_id = start_and_wait(client)
+    plan = the_plan(client)
+    n = line_for(plan, "notes.txt")["line_no"]
+    edit(client, plan, [{"line_no": n, "action": "keep"}])
+    wait_for(client, waiting_for(graph.WAITING_APPROVAL))
+    approve(client, the_plan(client))
+    wait_for(client, finished)
+    why = client.get(f"/history/{run_id}/why/{n}", headers=AUTH).json()["why"]
+    assert "keep where it is" in why
+    assert graph.PERSON_RULE in why
