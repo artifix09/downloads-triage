@@ -11,6 +11,7 @@ before anything runs.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,14 +19,22 @@ from typing import Any, Callable, Optional
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
-from starlette.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
-from engine import graph, store, why
+from engine import graph, journal, store, why
 from engine.api import runs
 from engine.api.security import Door
 
 MODES = ("local", "small", "rules")
+
+# D52: what one event says about one journal entry. Never `input` or `output`:
+# they are free text and can hold file names, which reach the app only
+# through GET /plan, labelled untrusted (G8).
+EVENT_FIELDS = ("entry_no", "time", "actor", "event", "rule_or_guard_id")
+EVENT_POLL_SECONDS = 0.2
+KEEPALIVE_SECONDS = 15.0
 
 
 @dataclass
@@ -104,6 +113,18 @@ def _plan_for_why(conn, run_id):
              (store.PLAN_DRAFT, store.PLAN_REFUSED)]
     approved = [plan_id for plan_id in shown if store.approval_for_plan(conn, plan_id)]
     return (approved or shown or [None])[-1]
+
+
+def _resume_point(header, run_id):
+    """The entry number a `Last-Event-ID` of "<run>:<entry>" resumes after;
+    0 for another run or anything malformed."""
+    run, _, number = (header or "").rpartition(":")
+    return int(number) if run == run_id and number.isdigit() else 0
+
+
+def _sse(kind, data, event_id=None):
+    head = f"id: {event_id}\n" if event_id else ""
+    return f"{head}event: {kind}\ndata: {json.dumps(data, sort_keys=True)}\n\n"
 
 
 def not_built(request):
@@ -264,6 +285,54 @@ def create_app(context, *, token, port, origins=()):
             conn.close()
         return JSONResponse({"run_id": run_id, "line_no": line_no, "why": text})
 
+    def entries_after(run_id, after):
+        conn = connect()
+        try:
+            return [entry for entry in journal.entries(conn, run_id)
+                    if entry["entry_no"] > after]
+        finally:
+            conn.close()
+
+    async def events(request):
+        first = manager.snapshot()
+        if first is None:
+            return _error(409, "no run to follow; start one first")
+        run_id = first["run_id"]
+        after = _resume_point(request.headers.get("last-event-id"), run_id)
+
+        async def stream():
+            last, last_state, closing, quiet = after, None, False, 0.0
+            while True:
+                if await request.is_disconnected():
+                    return
+                for entry in await run_in_threadpool(entries_after, run_id, last):
+                    last = entry["entry_no"]
+                    data = {name: entry[name] for name in EVENT_FIELDS}
+                    data["run_id"] = run_id
+                    yield _sse("journal", data, f"{run_id}:{last}")
+                    quiet = 0.0
+                if closing:
+                    return
+                now = manager.snapshot()
+                if now is None or now["run_id"] != run_id:
+                    return
+                if now != last_state:
+                    last_state = now
+                    yield _sse("status", now)
+                if now["state"] in (runs.FINISHED, runs.FAILED):
+                    # One more read: entries written between the read above
+                    # and this snapshot are sent before the stream ends.
+                    closing = True
+                    continue
+                await asyncio.sleep(EVENT_POLL_SECONDS)
+                quiet += EVENT_POLL_SECONDS
+                if quiet >= KEEPALIVE_SECONDS:
+                    quiet = 0.0
+                    yield ": keepalive\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache"})
+
     async def settings(request):
         conn = connect()
         try:
@@ -288,7 +357,7 @@ def create_app(context, *, token, port, origins=()):
         Route("/history", _guarded(history), methods=["GET"]),
         Route("/history/{run_id}/why/{line_no:int}", _guarded(explain), methods=["GET"]),
         Route("/settings", _guarded(settings), methods=["GET", "PUT"]),
-        Route("/events", not_built, methods=["GET"]),
+        Route("/events", _guarded(events), methods=["GET"]),
     ]
     app = Starlette(
         routes=routes,
