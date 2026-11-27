@@ -143,12 +143,18 @@ def test_the_two_halves_add_up_to_the_whole(key):
     )
 
 
-def test_the_image_scans_are_the_ones_waiting_for_ocr(key):
+def test_the_image_scans_are_the_ones_waiting_for_ocr(pristine_fixture):
     """12 CNIC scans and 6 passport scans, plus the duplicate copies of them,
     plus M6's 10 important scans with names that say nothing (where they were
-    built: off Windows D15 leaves them out)."""
+    built: off Windows D15 leaves them out).
+
+    The key is the one the builder realised on this platform, because only a
+    realised key says which files were skipped here. The plain answer key has
+    no realisation, so off Windows it counted all 34 (the first CI run of M6,
+    2026-11-27, ubuntu-latest)."""
     import platform
 
+    key = pristine_fixture["key"]
     lines, names = perfect_lines(key, as_scan_ids=True)
 
     counts = score_plan(lines, key, names_by_file_id=names)["counts"]
