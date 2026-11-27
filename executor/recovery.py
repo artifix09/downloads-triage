@@ -145,6 +145,23 @@ def reconcile(conn, run_id):
     return settled
 
 
+# How an apply ends in the journal, one way or another.
+APPLY_ENDED = ("apply_finished", "run_halted", "run_stopped", undo_module.UNDO_FINISHED)
+
+
+def unfinished_apply(conn, run_id):
+    """True if the run's last apply started and nothing ever ended it: the
+    process died during the apply (docs/03: the person chooses Finish or
+    Undo). A crash between two files leaves no pending intent, so pending
+    intents alone would miss it; this reads the apply's own markers."""
+    rows = journal.entries(conn, run_id)
+    starts = [row["entry_no"] for row in rows if row["event"] == "apply_started"]
+    if not starts:
+        return False
+    return not any(row["entry_no"] > starts[-1] and row["event"] in APPLY_ENDED
+                   for row in rows)
+
+
 def done_file_ids(conn, run_id):
     """The plan lines that have already been carried out."""
     return {

@@ -20,6 +20,8 @@ from typing import Optional
 
 from engine import graph, store
 from engine.stop import StopFlag
+from engine import journal
+from executor import recovery
 from executor import undo as undo_module
 
 log = logging.getLogger("triage.api")
@@ -240,12 +242,48 @@ class RunManager:
                         summary = undo_module.undo_file_ids(conn, run_id, root, file_ids)
                     else:
                         summary = undo_module.undo_run(conn, run_id, root)
+                        store.set_run_status(conn, run_id, graph.UNDONE,
+                                             finished_at=store.now())
                 finally:
                     conn.close()
                 current.undo = {k: len(v) for k, v in summary.items() if isinstance(v, list)}
 
             self._spawn(current, work)
             return run_id
+
+    def recover(self, run_id, choice, plan_id):
+        """Finish or Undo a run the engine died in the middle of applying
+        (docs/03), with the executor's existing recovery."""
+        with self._lock:
+            if self._busy():
+                raise Busy("a run is open")
+            current = _Current(run_id=run_id, task="recover", deps=None)
+            self._current = current
+            root = self.context.root
+
+            def work():
+                conn = store.connect(self.context.data_dir)
+                try:
+                    journal.append(conn, run_id, actor="person", event="recovery_chosen",
+                                   output_=f"{choice}, after the engine stopped mid-apply")
+                    if choice == "finish":
+                        summary = recovery.finish(conn, run_id, plan_id, root)
+                        status = graph.HALTED if summary["halted"] else graph.APPLIED
+                    else:
+                        summary = recovery.undo(conn, run_id, root)
+                        status = graph.UNDONE
+                    store.set_run_status(conn, run_id, status, finished_at=store.now())
+                finally:
+                    conn.close()
+                current.undo = {k: len(v) for k, v in summary.items() if isinstance(v, list)}
+
+            self._spawn(current, work)
+            return run_id
+
+    def active_run_id(self):
+        """The run a task is working on or waiting in, if any."""
+        with self._lock:
+            return self._current.run_id if self._busy() else None
 
     # After a restart.
 

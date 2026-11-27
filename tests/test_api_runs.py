@@ -563,8 +563,9 @@ def test_an_undo_in_progress_cannot_be_stopped(client, slow_moves, monkeypatch):
 
 
 def test_settings_show_the_keep_list_and_saved_rules_read_only(client, root, data_dir):
-    from engine import memory
+    from engine import memory, paths
 
+    root = paths.resolve_real(root)  # the store's key, as the engine resolves it
     conn = store.connect(data_dir)
     try:
         memory.keep(conn, root, match_kind=memory.MATCH_EXTENSION, pattern=".iso")
@@ -579,3 +580,20 @@ def test_settings_show_the_keep_list_and_saved_rules_read_only(client, root, dat
     assert settings["editable"] == ["mode"]
     for body in ({"keep": []}, {"rules": []}, {"mode": "rules", "keep": []}):
         assert client.put("/settings", headers=AUTH, json=body).status_code == 400
+
+
+def test_the_root_is_one_folder_however_it_is_spelled(temp_area, data_dir, factory):
+    """The store keys runs and settings on the root, so the engine resolves it
+    to its real location once, at launch (CLAUDE.md): the same folder written
+    two ways is one history, not two."""
+    root = small_root(temp_area)
+    other = Path(str(root).swapcase()) if __import__("sys").platform == "win32" else root
+    with make_client(root, data_dir, factory) as first:
+        run_id = start_and_wait(first)
+        first.post("/cancel", headers=AUTH, json={})
+        wait_for(first, finished)
+        first.put("/settings", headers=AUTH, json={"mode": "rules"})
+    with make_client(other, data_dir, factory) as second:
+        runs = second.get("/history", headers=AUTH).json()["runs"]
+        assert [run["run_id"] for run in runs] == [run_id]
+        assert second.get("/settings", headers=AUTH).json()["mode"] == "rules"

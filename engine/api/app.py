@@ -23,8 +23,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
-from engine import graph, journal, memory, store, why
+from engine import graph, journal, memory, paths, store, why
 from engine.api import runs
+from executor import recovery
 from engine.api.security import Door
 
 MODES = ("local", "small", "rules")
@@ -47,6 +48,11 @@ class EngineContext:
     # supplies the real one; tests supply a fake model. The engine never
     # imports the evals package, so the mock models cannot come from here.
     deps_factory: Optional[Callable[[str], Any]]
+
+    def __post_init__(self):
+        # The store keys runs and settings on the root, so it is resolved to
+        # its real location once, here (CLAUDE.md): one folder, one spelling.
+        self.root = paths.resolve_real(self.root)
 
 
 class BadRequest(Exception):
@@ -141,11 +147,20 @@ def create_app(context, *, token, port, origins=()):
         row = store.get_run(conn, run_id)
         return row is not None and Path(row["root"]) == Path(context.root)
 
+    def interrupted(conn):
+        """Runs on this root the engine died in the middle of applying."""
+        active = manager.active_run_id()
+        return [row["run_id"] for row in store.list_runs(conn, context.root)
+                if row["run_id"] != active and recovery.unfinished_apply(conn, row["run_id"])]
+
     async def start(request):
         await _body(request, {})
         conn = connect()
         try:
             mode = store.get_setting(conn, context.root, "mode")
+            if interrupted(conn):
+                return _error(409, "a run on this folder stopped in the middle of applying;"
+                                   " finish or undo it first")
         finally:
             conn.close()
         run_id = manager.start(mode)
@@ -226,6 +241,22 @@ def create_app(context, *, token, port, origins=()):
                                 edits=body["edits"])
         return JSONResponse({"run_id": run_id}, status_code=202)
 
+    async def recover(request):
+        body = await _body(request, {"run_id": (str, True), "choice": (str, True)})
+        if body["choice"] not in ("finish", "undo"):
+            raise BadRequest("choice is finish or undo")
+        conn = connect()
+        try:
+            if not run_on_this_root(conn, body["run_id"]):
+                return _error(404, "no such run on this folder")
+            if body["run_id"] not in interrupted(conn):
+                return _error(409, "that run has nothing to recover")
+            plan_id = _plan_for_why(conn, body["run_id"])
+        finally:
+            conn.close()
+        run_id = manager.recover(body["run_id"], body["choice"], plan_id)
+        return JSONResponse({"run_id": run_id}, status_code=202)
+
     async def stop(request):
         await _body(request, {})
         run_id = manager.stop()
@@ -264,8 +295,11 @@ def create_app(context, *, token, port, origins=()):
         conn = connect()
         try:
             listed = [dict(row) for row in store.list_runs(conn, context.root)]
+            needing = set(interrupted(conn))
         finally:
             conn.close()
+        for run in listed:
+            run["recovery"] = "finish or undo" if run["run_id"] in needing else None
         return JSONResponse({"runs": listed, "current": manager.snapshot()})
 
     async def explain(request):
@@ -360,6 +394,7 @@ def create_app(context, *, token, port, origins=()):
         Route("/stop", _guarded(stop), methods=["POST"]),
         Route("/undo", _guarded(undo), methods=["POST"]),
         Route("/history", _guarded(history), methods=["GET"]),
+        Route("/recover", _guarded(recover), methods=["POST"]),
         Route("/history/{run_id}/why/{line_no:int}", _guarded(explain), methods=["GET"]),
         Route("/settings", _guarded(settings), methods=["GET", "PUT"]),
         Route("/events", _guarded(events), methods=["GET"]),
