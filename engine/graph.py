@@ -118,6 +118,19 @@ class BatchClassifier:
 
 
 @dataclass
+class RulesClassifier:
+    """Rule-only mode (M7, D54): no model is asked anything."""
+
+    name: str = "rules"
+    digest: Optional[str] = None
+    reason: str = "rule-only mode"
+    kind: str = "rules"
+
+    def prompt_header(self):
+        return "none (rule-only mode)"
+
+
+@dataclass
 class ToolLoopClassifier:
     """The M4 bounded tool loop, for the mock models in CI (D36)."""
 
@@ -207,7 +220,12 @@ def _build(deps, saver):
         classifier = deps.classifier
         with _Conn(state) as conn:
             _enter(conn, run_id, "classify")
-            if classifier.kind == "batch":
+            if classifier.kind == "rules":
+                result = classify_module.rules_only(
+                    conn, run_id, root, state["plan_id"], policy_=policy_,
+                    reason=classifier.reason,
+                )
+            elif classifier.kind == "batch":
                 result = classify_module.batch(
                     conn, run_id, root, state["plan_id"], model=classifier.model,
                     endpoint=classifier.endpoint, policy_=policy_,

@@ -1,0 +1,200 @@
+"""One run at a time, on a worker thread (M7, D53).
+
+The API answers at once; the graph does its work on one worker thread. A
+"task" is a start, an answer to the run's question (approve, confirm, cancel,
+undo at a halt) or an undo of a finished run. While a task runs, or while a run
+waits for the person, no other task may start: that is the one-run rule.
+
+A run left waiting for approval when the engine stopped is found again at the
+next launch from the store and its LangGraph checkpoint (M5), so the person
+can still approve or cancel it.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Optional
+
+from engine import graph, store
+from executor import undo as undo_module
+
+log = logging.getLogger("triage.api")
+
+WORKING = "working"
+WAITING = "waiting"
+FINISHED = "finished"
+FAILED = "failed"
+
+
+class Busy(Exception):
+    """Another task is running, or a run is waiting for the person."""
+
+
+class NotWaiting(Exception):
+    """The answer does not fit the question the run is waiting on."""
+
+
+@dataclass
+class _Current:
+    run_id: str
+    task: str
+    deps: object
+    thread: Optional[threading.Thread] = None
+    status: Optional[graph.Status] = None
+    error: Optional[str] = None
+    undo: Optional[dict] = field(default=None)
+
+
+def _new_run_id(conn):
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    run_id, n = f"run-{stamp}", 1
+    while store.get_run(conn, run_id) is not None:
+        n += 1
+        run_id = f"run-{stamp}-{n}"
+    return run_id
+
+
+class RunManager:
+    def __init__(self, context):
+        self.context = context
+        self._lock = threading.Lock()
+        self._current: Optional[_Current] = None
+        self._adopt_waiting_run()
+
+    # What the run is doing now.
+
+    def snapshot(self):
+        with self._lock:
+            return self._describe(self._current)
+
+    def _state(self, current):
+        if current.thread is not None and current.thread.is_alive():
+            return WORKING
+        if current.error:
+            return FAILED
+        if current.status is not None and current.status.waiting_for:
+            return WAITING
+        return FINISHED
+
+    def _describe(self, current):
+        if current is None:
+            return None
+        state = self._state(current)
+        status = current.status
+        values = status.state if status is not None else {}
+        return {
+            "run_id": current.run_id,
+            "task": current.task,
+            "state": state,
+            "waiting_for": status.waiting_for if status is not None and state == WAITING else None,
+            "status": values.get("status"),
+            "stop_reason": values.get("stop_reason"),
+            "error": current.error,
+            "undo": current.undo,
+        }
+
+    def _busy(self):
+        return self._current is not None and self._state(self._current) in (WORKING, WAITING)
+
+    def waiting(self):
+        """(run id, the interrupt shown) if a run is waiting for the person."""
+        with self._lock:
+            current = self._current
+            if current is None or self._state(current) != WAITING:
+                return None
+            return current.run_id, dict(current.status.interrupt)
+
+    # Tasks.
+
+    def _spawn(self, current, work):
+        def body():
+            try:
+                result = work()
+                if isinstance(result, graph.Status):
+                    current.status = result
+            except Exception as error:  # noqa: BLE001 - reported, never swallowed silently
+                current.error = f"{type(error).__name__}: {error}"[:300]
+                log.exception("task %s on %s failed", current.task, current.run_id)
+
+        current.thread = threading.Thread(target=body, name=f"triage-{current.task}", daemon=True)
+        current.thread.start()
+
+    def start(self, mode):
+        with self._lock:
+            if self._busy():
+                raise Busy("a run is already open")
+            deps = self.context.deps_factory(mode)
+            conn = store.connect(self.context.data_dir)
+            try:
+                run_id = _new_run_id(conn)
+            finally:
+                conn.close()
+            current = _Current(run_id=run_id, task="run", deps=deps)
+            self._current = current
+            self._spawn(current, lambda: graph.start(
+                self.context.data_dir, self.context.root, run_id, deps))
+            return run_id
+
+    def answer(self, decision, *, expect, task):
+        """Answer the run's question. `expect` is the question it must be."""
+        with self._lock:
+            current = self._current
+            if current is None or self._state(current) != WAITING:
+                raise NotWaiting("no run is waiting for an answer")
+            if current.status.waiting_for not in expect:
+                raise NotWaiting(f"the run is waiting for {current.status.waiting_for}")
+            current.task = task
+            current.error = None
+            self._spawn(current, lambda: graph.resume(
+                self.context.data_dir, current.run_id, current.deps, decision,
+                by="the person"))
+            return current.run_id
+
+    def undo(self, run_id, file_ids=None):
+        """Undo a finished run (or some of its files) with the executor's undo."""
+        with self._lock:
+            if self._busy():
+                raise Busy("a run is open")
+            deps = self._current.deps if self._current is not None else _status_deps()
+            current = _Current(run_id=run_id, task="undo", deps=deps)
+            self._current = current
+            root = self.context.root
+
+            def work():
+                conn = store.connect(self.context.data_dir)
+                try:
+                    if file_ids:
+                        summary = undo_module.undo_file_ids(conn, run_id, root, file_ids)
+                    else:
+                        summary = undo_module.undo_run(conn, run_id, root)
+                finally:
+                    conn.close()
+                current.undo = {k: len(v) for k, v in summary.items() if isinstance(v, list)}
+
+            self._spawn(current, work)
+            return run_id
+
+    # After a restart.
+
+    def _adopt_waiting_run(self):
+        conn = store.connect(self.context.data_dir)
+        try:
+            open_runs = [row["run_id"] for row in store.list_runs(conn, self.context.root)
+                         if row["status"] == "started"]
+        finally:
+            conn.close()
+        if not open_runs:
+            return
+        deps = _status_deps()
+        status = graph.status(self.context.data_dir, open_runs[0], deps)
+        if status.waiting_for:
+            self._current = _Current(run_id=open_runs[0], task="run", deps=deps, status=status)
+
+
+def _status_deps():
+    """Deps for a run picked up after a restart: approve, apply and undo never
+    ask a classifier anything, so rule-only is enough to drive them."""
+    return graph.Deps(classifier=graph.RulesClassifier())

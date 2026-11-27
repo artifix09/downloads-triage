@@ -49,6 +49,8 @@ MODEL_IS_DOWN = agent_loop.MODEL_IS_DOWN
 G11_REFUSED = "G11 refused to send the batch"
 
 MODEL_NOT_NEEDED = "model_not_needed"
+# M7, D54: rule-only mode, chosen in settings or forced by a missing model.
+MODEL_NOT_USED = "model_not_used"
 MODEL_BATCH_SENT = "model_batch_sent"
 MODEL_BATCH_CAPPED = "model_batch_capped"
 # D44: a check the caller passes in, run on the names the cap left out, before
@@ -87,6 +89,18 @@ def _budget_spent(conn, run_id, reason):
 
 def _time_left(policy_, started_at, clock):
     return policy_.run_seconds - (clock() - started_at)
+
+
+def rules_only(conn, run_id, root, plan_id, *, policy_, reason="rule-only mode"):
+    """M7, D54: no model at all. The rules' plan is the draft, and validate
+    judges it exactly as it judges a model's (G4, G5, G6, G7, D30)."""
+    rows = rules_planner.plan_rows(conn, run_id, root)
+    draft = draft_id_for(plan_id)
+    rules_planner.write_plan(conn, run_id, draft, rows, rename_enabled=policy_.rename_enabled)
+    store.set_plan_status(conn, draft, store.PLAN_DRAFT)
+    journal.append(conn, run_id, actor="agent", event=MODEL_NOT_USED,
+                   output_=f"{reason[:120]}; the rules decided every file")
+    return Classified(draft)
 
 
 def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, clock,

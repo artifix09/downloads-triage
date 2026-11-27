@@ -1,6 +1,6 @@
 """Launch the engine API (M7, D50, D51).
 
-    python -m engine.api.server                       # the person's Downloads
+    python -m engine.api.server --data <folder>       # the person's Downloads
     python -m engine.api.server --dev-root <tmp> --data <tmp>   # a fixture
 
 The root and the data folder are fixed here, at launch, and never change over
@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 import sys
 from pathlib import Path
 
@@ -47,15 +46,12 @@ def downloads_folder():
     return Path.home() / "Downloads"
 
 
-def default_data_folder():
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
-    return Path(base) / "Triage"
-
-
 def parse(argv):
     parser = argparse.ArgumentParser(prog="engine.api.server")
     parser.add_argument("--dev-root", help="a temporary fixture root, for development only")
-    parser.add_argument("--data", help="the data folder (default: %%LOCALAPPDATA%%\\Triage)")
+    # Required: no engine module names a real data location (tests/test_store.py).
+    # The app that launches the engine passes the person's data folder.
+    parser.add_argument("--data", required=True, help="the data folder")
     return parser.parse_args(argv)
 
 
@@ -68,7 +64,7 @@ def main(argv=None):
         safe_root.refuse_user_folder(root)
     else:
         root = downloads_folder()
-    data_dir = Path(args.data) if args.data else default_data_folder()
+    data_dir = Path(args.data)
 
     sock = security.bind_loopback()
     port = sock.getsockname()[1]
