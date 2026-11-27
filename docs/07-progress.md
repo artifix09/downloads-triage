@@ -11,12 +11,12 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
-- 2026-11-28 (session 17, continued): M7 built and the report written (below). Local only, on `m7-engine-api`; not pushed.
+- 2026-11-28 (session 17, continued): M7 built, the report written (below), two gaps closed, and the branch pushed at the owner's word ("do the best you can and push it").
   - Date: 2026-11-28
   - Milestone: M7, the engine API.
-  - Done: steps 3 to 8 and the acceptance test: `f236d67` edit (D55, D56), `c097360` Stop (B.2), `5179e74` /events (D52), `0dae1c7` Ollama started by the engine (D54), `9949299` settings show the keep list and saved rules read-only (D57, the owner's answer today), `1934638` crash recovery over the API (B.3) and the root resolved once, `872ac93` the end-to-end API run against the eval runner, `e878fb0` two more security checks.
-  - Tests and eval results: full suite, Windows, Git Bash, on `e878fb0`: **1917 passed, 4 skipped** (901.3 s), nothing deselected. 144 M7 tests in 8 files. The API run with the good mock scores 10/10 on both seeds, line for line the eval runner's scorecard.
-  - Next step: the owner's answers to the report's heading 9; push and open the M7 pull request when the owner says so.
+  - Done: steps 3 to 8 and the acceptance test: `f236d67` edit (D55, D56), `c097360` Stop (B.2), `5179e74` /events (D52), `0dae1c7` Ollama started by the engine (D54), `9949299` settings show the keep list and saved rules read-only (D57, the owner's answer today), `1934638` crash recovery over the API (B.3) and the root resolved once, `872ac93` the end-to-end API run against the eval runner, `e878fb0` two more security checks, `0a02f7a` concurrent journal appends and forged tool-loop rule ids (report heading 8, gaps 2 and 5).
+  - Tests and eval results: full suite, Windows, Git Bash, on `0a02f7a`: **1920 passed, 4 skipped** (692.5 s), nothing deselected (on `e878fb0`: 1917 passed, 4 skipped). 144 M7 tests in 8 files, and 3 more in `test_journal.py` and `test_validate.py`. The API run with the good mock scores 10/10 on both seeds, line for line the eval runner's scorecard.
+  - Next step: CI on the pull request; the owner's answers to the report's heading 9.
   - Open questions: the report's heading 9.
 
 ### M7 milestone report
@@ -41,7 +41,7 @@ M7, the engine API. Branch `m7-engine-api`, from `docs/briefs/M7-brief.md` and D
 
 | Check | Verdict | Evidence |
 |---|---|---|
-| CI is green on windows-latest and ubuntu-latest | **not yet run** | Nothing is pushed. Local, Windows: 1917 passed, 4 skipped (the four M3 reserved-name cases). The M7 tests have Linux paths (process groups, no Job Object) that only CI will exercise |
+| CI is green on windows-latest and ubuntu-latest | **see the pull request's checks** | Local, Windows: 1920 passed, 4 skipped (the four M3 reserved-name cases). The M7 tests have Linux paths (process groups, no Job Object) that only CI will exercise |
 | A request without the token is refused, for every endpoint | **pass** | `tests/test_api_security.py::test_every_endpoint_refuses_a_request_without_the_token`, `::test_every_endpoint_refuses_a_wrong_token` (the endpoint list is read from the app, so a new endpoint is covered without editing the test), `::test_a_token_of_another_scheme_is_refused`, `::test_a_token_in_the_query_string_is_refused_even_with_the_header`, `::test_a_refused_request_changes_nothing_in_the_store`, and over a real socket `::test_the_launcher_prints_one_handshake_and_serves_only_with_the_token` |
 | The API reaches no file except through the graph | **pass** | `tests/test_write_boundary.py` scans `engine/api/` with the rest of the engine: no write or delete primitive; `run` allowed in the launcher only for uvicorn's server loop (`::test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop`). `::test_no_endpoint_takes_a_path_or_a_folder`, `test_api_runs.py::test_start_takes_no_fields`, `::test_settings_refuse_anything_else` |
 | The end-to-end API run gives the same scorecard as the eval runner, with the mock model, on both seeds | **pass** | `tests/test_api_e2e.py` (8, both seeds): over HTTP start, plan, approve, apply, events, undo, then `score`; equal to `evals.cli model --mock` then `undo` then `score` from the scorecard's title down (above it each copy names its own folders; the scoring time is left out); 10/10 both; chain intact; the event stream covers every entry and names no file |
@@ -53,7 +53,7 @@ M7, the engine API. Branch `m7-engine-api`, from `docs/briefs/M7-brief.md` and D
 | Brief: Ollama start with a fake binary; loopback; digest; stop on exit; wrong digest gives rule-only | **pass** | `tests/test_ollama_process.py` (18), with `tests/fake_ollama.py` on a free port, so a real Ollama on 11434 is never touched: `::test_release_stops_its_own_server_and_the_whole_tree`, `::test_a_server_the_engine_did_not_start_is_used_and_never_stopped`, `::test_release_all_stops_every_server_the_engine_still_owns`, `::test_a_wrong_digest_gives_rule_only_mode_and_stops_the_server`, `::test_only_a_loopback_host_and_port_is_accepted` |
 | Brief B.3: crash recovery | **pass** | `tests/test_api_recovery.py` (9): a launched engine with the executor's crash switch really dies mid-apply (exit 70); a fresh engine reports "finish or undo", refuses a new run, and settles it with the chain intact and no file moved twice |
 
-Full suite, Windows, Git Bash, on `e878fb0`: **1917 passed, 4 skipped** (901.3 s). Nothing deselected; no test skipped, weakened or deleted to get green. Tests changed in what they allow, each named here: `tests/test_write_boundary.py` allows `run` in `engine/api/server.py` and `Popen` in `engine/ollama_process.py`, each pinned to its one call by a new test, and the M4 test that no engine module imports `subprocess` has one named exception, by D54.
+Full suite, Windows, Git Bash, on `0a02f7a`: **1920 passed, 4 skipped** (692.5 s). Nothing deselected; no test skipped, weakened or deleted to get green. Tests changed, each named here: `tests/test_validate.py::test_g5_still_locks_on_the_merged_plan` reaches G5 through a person's quarantine instead of a forged rule id (heading 8, gap 5). Tests changed in what they allow: `tests/test_write_boundary.py` allows `run` in `engine/api/server.py` and `Popen` in `engine/ollama_process.py`, each pinned to its one call by a new test, and the M4 test that no engine module imports `subprocess` has one named exception, by D54.
 
 ## 4. Eval scorecard
 
@@ -100,21 +100,21 @@ None beyond D49's starlette 1.10.0 and uvicorn 0.54.0 (already in `uv.lock` thro
 
 ## 8. Known gaps and risks
 
-1. CI has not run on this branch: the Linux paths (process groups in place of the Job Object) are tested only by CI.
-2. `journal.append` reads the chain head outside its write transaction. One writer per run holds today, and M7 keeps it so (the API never writes the journal), but a second writer on one run could fork the chain.
+1. The Linux paths (process groups in place of the Job Object) are tested only by CI.
+2. **Fixed in M7:** `journal.append` read the chain head before its write transaction, so two connections appending to one run could both write the same entry number (`tests/test_journal.py::test_two_connections_appending_at_once_keep_one_chain` reproduced `UNIQUE constraint failed` before the fix). It now takes the write lock (`BEGIN IMMEDIATE`) first. The API still never writes the journal; the run's worker does.
 3. A halted or stopped run that was waiting at the undo offer when the engine stopped is not adopted again after a restart; `/undo` on it still works (the executor's undo), but its graph checkpoint stays waiting.
 4. An Undo in progress cannot be stopped (409): stopping it halfway would leave a run half put back.
-5. **Pre-existing, found in M7, not fixed:** in the tool-loop path (the CI mocks), a line's `rule_id` comes from the model, so a model could label a quarantine `rules.*` and pass the D30 backstop. The real model's batch path sets `rule_id` itself. M7's person exemption does not depend on `rule_id`.
+5. **Pre-existing, found and fixed in M7:** in the tool-loop path (the CI mocks), a line's `rule_id` comes from the model, so a model could label a quarantine `rules.*` and pass the D30 backstop. Validate now believes a rule id only when the rules planner made that very line for that file (same rule, action, category and target); otherwise the line is the model's and D30 applies. `tests/test_validate.py::test_a_line_claiming_a_rule_that_did_not_make_it_is_a_model_line` failed before the fix. `::test_g5_still_locks_on_the_merged_plan` used a forged rule id to reach G5 past D30; that route is now closed, so it reaches G5 the one way left, a person's quarantine (D55), and G5 still refuses.
 6. **Pre-existing, found in M7:** the full suite prints 15 "Windows fatal exception: code 0xc0000002" stack dumps from inside Windows OCR (`engine/ocr.py`, WinRT under asyncio), in `test_dev_cli.py` and `test_toolset.py`. They are handled (every test passes); the same 15 are in the M6 suite logs of `cfe84c8` and `cda4d6c`. Never investigated.
 7. `small` mode is rule-only until a digest is pinned for qwen3.5:2b (question 2).
 8. The real model has not been run through the API.
 
 ## 9. Open questions for the owner or the architect
 
-1. Where does the installed app keep its data? Today the app must pass `--data`; the alternative is one exemption for the launcher to default to `%LOCALAPPDATA%\Triage`.
-2. Pin a digest for qwen3.5:2b (it needs a pull and a check by the owner), or leave `small` as rule-only?
-3. Should gap 5 (a tool-loop model's `rule_id`) be closed now, by having the harness set `rule_id` for every tool-loop line as the batch path does?
-4. Should gap 2 be closed (a `BEGIN IMMEDIATE` in `journal.append`) before M8 adds the app as a client?
+1. Where does the installed app keep its data? Kept for now: the app must pass `--data`, which keeps the M2 rule that no engine module names a real data location. The alternative is one exemption for the launcher to default to `%LOCALAPPDATA%\Triage`.
+2. Pin a digest for qwen3.5:2b (it needs a pull and a check by the owner)? Kept for now: `small` is rule-only, with the reason shown.
+
+Questions 3 and 4 of the first draft (the tool-loop `rule_id` and the journal's concurrent appends) were closed in code at the owner's "do the best you can" (2026-11-28); see heading 8, gaps 2 and 5.
 
 ## 10. Next step
 
