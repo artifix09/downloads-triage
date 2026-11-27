@@ -156,10 +156,8 @@ class Server:
         self.host = host
         self._tree = tree
         self.owned = tree is not None
-
-    @property
-    def pid(self):
-        return self._tree.process.pid if self._tree else None
+        # Kept after release, so whoever started it can still check it is gone.
+        self.pid = tree.process.pid if tree is not None else None
 
     @property
     def endpoint(self):

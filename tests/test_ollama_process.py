@@ -72,6 +72,7 @@ def alive(pid):
 
 
 def gone(pid, seconds=10):
+    assert isinstance(pid, int) and pid > 0, f"no process to check: {pid!r}"
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if not alive(pid):
@@ -94,10 +95,12 @@ def test_release_stops_its_own_server_and_the_whole_tree(fake_env, host):
     fake_env.setenv("FAKE_OLLAMA_CHILD", "1")
     server = ollama_process.ensure(FAKE, host=host)
     child = version(host)["child"]
-    assert child and alive(child)
+    pid = server.pid
+    assert child and alive(child) and alive(pid)
     server.release()
     assert not ollama_process.answering(host)
-    assert gone(server.pid)
+    assert gone(pid)
+    assert server.pid == pid
     assert gone(child), "the runner the server started outlived it"
 
 
@@ -146,8 +149,10 @@ def test_only_a_loopback_host_and_port_is_accepted(bad):
 
 def test_release_all_stops_every_server_the_engine_still_owns(fake_env, host):
     server = ollama_process.ensure(FAKE, host=host)
+    assert alive(server.pid)
     ollama_process.release_all()
     assert gone(server.pid)
+    assert not ollama_process.answering(host)
 
 
 # The deps factory: the mode, the server and the digest decide the classifier.
