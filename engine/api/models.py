@@ -1,0 +1,74 @@
+"""Which classifier a run gets, from the mode in settings (M7, D54).
+
+- "rules": rule-only mode; nothing is started and no model is asked.
+- "local" and "small": the pinned model on a local Ollama, started fresh for
+  the run if none answers. The model's digest is checked before the run; a
+  model that is missing, or whose digest is not the pinned one, means
+  rule-only mode with the reason, journaled as `model_not_used`. The engine
+  never pulls a model.
+
+The run manager calls `release` when the run is done with the model, which
+stops a server the engine started (a fresh server per run, the owner's answer
+to D54) and leaves anyone else's alone.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable
+
+from engine import graph, ollama_process, ollama_transport
+
+# mode: (Ollama tag, pinned digest). The 4B digest is the one M5's model check
+# recorded and every M6 run checked. No digest has been recorded for the 2B
+# model yet, so "small" is rule-only until the owner pins one (docs/07).
+MODELS = {
+    "local": ("qwen3.5:4b", "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"),
+    "small": ("qwen3.5:2b", None),
+}
+
+
+def _nothing():
+    return None
+
+
+@dataclass
+class Prepared:
+    deps: graph.Deps
+    release: Callable[[], None] = field(default=_nothing)
+
+
+def _rules(reason):
+    return Prepared(graph.Deps(classifier=graph.RulesClassifier(reason=reason)))
+
+
+def factory(command, *, host=ollama_process.DEFAULT_HOST):
+    """The launcher's deps factory. `command` is the installed `ollama`, or None."""
+
+    def make(mode):
+        if mode == "rules":
+            return _rules("rule-only mode, chosen in settings")
+        name, pinned = MODELS[mode]
+        if pinned is None:
+            return _rules(f"no digest is pinned for {name} yet; rule-only mode")
+        server = ollama_process.ensure(command, host=host)
+        if server is None:
+            return _rules("Ollama is not installed, or did not start; rule-only mode")
+        try:
+            actual = ollama_transport.model_digest(name, endpoint=server.endpoint)
+        except (OSError, ValueError):
+            actual = None
+        if actual is None:
+            server.release()
+            return _rules(f"the model {name} is not installed, and the engine never pulls"
+                          " one; rule-only mode")
+        if actual != pinned:
+            server.release()
+            return _rules(f"the model {name} has digest {actual[:12]}..., not the pinned"
+                          f" {pinned[:12]}...; rule-only mode")
+        model = ollama_transport.OllamaModel(name, endpoint=server.endpoint)
+        classifier = graph.BatchClassifier(model, name=name, digest=actual,
+                                           endpoint=server.endpoint)
+        return Prepared(graph.Deps(classifier=classifier), server.release)
+
+    return make

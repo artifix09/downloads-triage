@@ -15,12 +15,14 @@ The token is made here and printed exactly once, in the handshake line
 from __future__ import annotations
 
 import argparse
+import atexit
 import logging
 import sys
 from pathlib import Path
 
-from engine import safe_root
+from engine import ollama_process, safe_root
 from engine.api import app as api_app
+from engine.api import models
 from engine.api import security
 
 
@@ -69,7 +71,12 @@ def main(argv=None):
     sock = security.bind_loopback()
     port = sock.getsockname()[1]
     token = security.make_token()
-    context = api_app.EngineContext(root=Path(root), data_dir=data_dir, deps_factory=None)
+    # D54: a server the engine starts is stopped when its run is done with it,
+    # and in any case when the engine exits (on Windows, also if it dies: the
+    # server runs in a Job Object that is killed on close).
+    atexit.register(ollama_process.release_all)
+    factory = models.factory(ollama_process.installed_command())
+    context = api_app.EngineContext(root=Path(root), data_dir=data_dir, deps_factory=factory)
     app = api_app.create_app(context, token=token, port=port)
 
     import uvicorn
@@ -81,7 +88,10 @@ def main(argv=None):
     print(f"ready {port} {token}", flush=True)
     del token
     # uvicorn's own serving loop over the socket bound above; not a shell.
-    uvicorn.Server(config).run(sockets=[sock])
+    try:
+        uvicorn.Server(config).run(sockets=[sock])
+    finally:
+        ollama_process.release_all()
     return 0
 
 

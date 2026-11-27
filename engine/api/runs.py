@@ -133,6 +133,11 @@ class RunManager:
             "stop_reason": values.get("stop_reason"),
             "error": current.error,
             "undo": current.undo,
+            # What classified this run, and, for rule-only, why (D54).
+            "classifier": None if current.deps is None else current.deps.classifier.name,
+            "rule_only_reason": (current.deps.classifier.reason
+                                 if current.deps is not None
+                                 and current.deps.classifier.kind == "rules" else None),
             "edit_rounds": values.get("edit_rounds", 0),
             "last_edit": values.get("last_edit"),
         }
@@ -168,17 +173,31 @@ class RunManager:
         with self._lock:
             if self._busy():
                 raise Busy("a run is already open")
-            deps = self.context.deps_factory(mode)
             conn = store.connect(self.context.data_dir)
             try:
                 run_id = _new_run_id(conn)
             finally:
                 conn.close()
-            current = _Current(run_id=run_id, task="run", deps=deps)
-            current.deps = _bound(deps, current.flag)
+            current = _Current(run_id=run_id, task="run", deps=None)
             self._current = current
-            self._spawn(current, lambda: graph.start(
-                self.context.data_dir, self.context.root, run_id, current.deps))
+
+            def work():
+                # On the worker: starting Ollama and checking the digest take
+                # seconds, and the request that pressed Start must not wait.
+                prepared = self.context.deps_factory(mode)
+                deps = getattr(prepared, "deps", prepared)
+                release = getattr(prepared, "release", None)
+                current.deps = _bound(deps, current.flag)
+                try:
+                    return graph.start(self.context.data_dir, self.context.root, run_id,
+                                       current.deps)
+                finally:
+                    # Nothing after classify asks the model, so a server the
+                    # engine started for this run stops here (D54, fresh per run).
+                    if release is not None:
+                        release()
+
+            self._spawn(current, work)
             return run_id
 
     def edit_rounds(self):

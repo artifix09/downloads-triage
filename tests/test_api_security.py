@@ -210,3 +210,43 @@ def test_the_launcher_refuses_a_dev_root_that_is_not_a_temporary_folder(tmp_path
     )
     assert done.returncode != 0
     assert "ready" not in done.stdout
+
+
+def test_the_launched_engine_runs_rule_only_end_to_end(temp_area):
+    """The real launcher and the real deps factory (engine/api/models.py), on
+    a temporary root, in rule-only mode, so no Ollama is started or asked."""
+    import time
+
+    import httpx
+    from graphkit import manifest, small_root
+
+    root = small_root(temp_area)
+    before = manifest(root)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "engine.api.server", "--dev-root", str(root),
+         "--data", str(temp_area / "data")],
+        cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        port, token = proc.stdout.readline().split()[1:]
+        base, auth = f"http://127.0.0.1:{port}", {"Authorization": f"Bearer {token}"}
+        assert httpx.put(f"{base}/settings", headers=auth, json={"mode": "rules"},
+                         timeout=10).status_code == 200
+        assert httpx.post(f"{base}/start", headers=auth, json={}, timeout=10).status_code == 202
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            now = httpx.get(f"{base}/history", headers=auth, timeout=10).json()["current"]
+            if now["waiting_for"] == "approval":
+                break
+            time.sleep(0.1)
+        assert now["waiting_for"] == "approval", now
+        assert now["classifier"] == "rules"
+        assert "settings" in now["rule_only_reason"]
+        plan = httpx.get(f"{base}/plan", headers=auth, timeout=10).json()
+        assert len(plan["lines"]) == 5
+        assert httpx.post(f"{base}/cancel", headers=auth, json={},
+                          timeout=10).status_code == 202
+    finally:
+        proc.terminate()
+        proc.communicate(timeout=20)
+    assert manifest(root) == before
