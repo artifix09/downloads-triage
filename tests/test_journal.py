@@ -271,3 +271,45 @@ def test_tampering_with_one_run_leaves_the_other_intact(conn):
 
     assert journal.verify_chain(conn, "run-1") != []
     assert journal.verify_chain(conn, "run-2") == []
+
+
+# M7: the API makes the engine a long-lived server. A run's journal has one
+# writer at a time by design, but the chain must not depend on it: two
+# connections appending to one run at once must still make one unbroken chain.
+
+
+def test_two_connections_appending_at_once_keep_one_chain(data_dir):
+    import threading
+
+    setup = store.connect(data_dir)
+    store.create_run(setup, "run-race", "C:/fixture")
+    setup.close()
+
+    errors, barrier = [], threading.Barrier(2)
+
+    def writer(name):
+        conn = store.connect(data_dir)
+        try:
+            barrier.wait()
+            for n in range(100):
+                journal.append(conn, "run-race", actor="agent", event="race",
+                               output_=f"{name} {n}")
+        except Exception as error:  # noqa: BLE001 - the test reports it
+            errors.append(repr(error))
+        finally:
+            conn.close()
+
+    threads = [threading.Thread(target=writer, args=(name,)) for name in ("a", "b")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+
+    conn = store.connect(data_dir)
+    try:
+        rows = journal.entries(conn, "run-race")
+        assert errors == []
+        assert [row["entry_no"] for row in rows] == list(range(1, 201))
+        assert journal.verify_chain(conn, "run-race") == []
+    finally:
+        conn.close()

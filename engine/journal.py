@@ -81,6 +81,24 @@ def append(
             f"unknown actor {actor!r}; docs/03 allows {', '.join(ACTORS)}"
         )
 
+    # Take the write lock before reading the head, so two connections can
+    # never both read head N and both write N + 1 (M7: the engine is now a
+    # long-lived server). A connection already in a write transaction holds
+    # the lock already.
+    began = not conn.in_transaction
+    if began:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        return _append_locked(conn, run_id, actor, event, input_, output_, rule_or_guard_id,
+                              path_before, path_after, file_hash, approval_id, when)
+    except BaseException:
+        if began and conn.in_transaction:
+            conn.rollback()
+        raise
+
+
+def _append_locked(conn, run_id, actor, event, input_, output_, rule_or_guard_id,
+                   path_before, path_after, file_hash, approval_id, when):
     run = store.get_run(conn, run_id)
     if run is None:
         raise ValueError(f"no such run {run_id!r}; a journal needs a run to belong to")

@@ -104,15 +104,17 @@ def test_g6_backstop_catches_a_low_confidence_model_line(conn, setup):
 
 
 def test_g5_still_locks_on_the_merged_plan(conn, setup):
-    """Upstream bug simulated: a line quarantining a flagged file arrives with a
-    rule id, so neither D30 nor G6 touch it. G5 must refuse the plan."""
+    """A line quarantining a flagged file that D30 does not touch: since M7 the
+    only such line is the person's own (D55); a forged rule id is now a model
+    line (below). Neither D30 nor G6 touch it. G5 must refuse the plan."""
     root, rows, scanned, ids = setup
     fid = ids["cnic_scan.txt"]
     bad = rules_planner.line(
         scanned[fid], action="quarantine", category="Quarantine",
-        rule_id=rules_planner.RULE_JUNK_EMPTY, reason="bug",
+        rule_id="person.edit", reason="the person's edit",
     )
-    result = validate.validate(conn, RUN, root, PLAN, swap(rows, bad), [])
+    result = validate.validate(conn, RUN, root, PLAN, swap(rows, bad), [],
+                               person_ids=frozenset({fid}))
     assert result.stop_reason is not None and "G5" in result.stop_reason
     assert store.get_plan(conn, PLAN)["status"] == store.PLAN_REFUSED
     with pytest.raises(store.PlanRefused):
@@ -159,3 +161,32 @@ def test_the_volume_is_computed_on_the_final_plan(conn, setup):
     assert result.volume.total == len(rows)
     assert result.volume.quarantined == 0
     assert not result.volume.over
+
+
+def test_a_line_claiming_a_rule_that_did_not_make_it_is_a_model_line(conn, setup):
+    """In the tool loop the model writes each line's rule id. A rule id is
+    believed only when the rules planner made that very line for that file;
+    otherwise the line is the model's, and D30 turns its quarantine into
+    Needs your look."""
+    root, rows, scanned, ids = setup
+    fid = ids["notes.txt"]
+    forged = rules_planner.line(
+        scanned[fid], action="quarantine", category="Quarantine",
+        rule_id=rules_planner.RULE_JUNK_EMPTY, reason="forged",
+    )
+    result = validate.validate(conn, RUN, root, PLAN, swap(rows, forged), [])
+    assert result.stop_reason is None
+    line = next(row for row in store.plan_lines(conn, PLAN) if row["file_id"] == fid)
+    assert line["action"] != "quarantine"
+    assert line["category"] == rules_planner.NEEDS_YOUR_LOOK
+    changed = [e for e in journal.entries(conn, RUN, event=validate.CHANGED)
+               if e["input"] == fid]
+    assert changed and changed[0]["rule_or_guard_id"] == "D30"
+
+
+def test_a_true_rule_line_is_still_left_alone(conn, setup):
+    """The rules' own lines pass untouched, quarantines included."""
+    root, rows, scanned, ids = setup
+    result = validate.validate(conn, RUN, root, PLAN, rows, [])
+    assert result.stop_reason is None
+    assert not journal.entries(conn, RUN, event=validate.CHANGED)

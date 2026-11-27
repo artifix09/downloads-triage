@@ -55,8 +55,16 @@ class Validated:
     changed: int = 0
 
 
-def _is_rule_line(line):
-    return str(line.get("rule_id") or "").startswith("rules.")
+def _is_rule_line(line, rule_lines):
+    """A line is a rule's only if the rules planner made that very line for
+    that file. In the tool loop the model writes each line's rule id, so a
+    `rules.` prefix alone is a claim, not a fact (M7)."""
+    if not str(line.get("rule_id") or "").startswith("rules."):
+        return False
+    made = rule_lines.get(line.get("file_id"))
+    return made is not None and all(
+        made.get(field) == line.get(field)
+        for field in ("rule_id", "action", "category", "target_relpath"))
 
 
 def journal_events(conn, run_id, events):
@@ -77,13 +85,14 @@ def _changed(conn, run_id, line, guard_id, why):
     )
 
 
-def _backstop(conn, run_id, lines, floor, person_ids=frozenset()):
+def _backstop(conn, run_id, lines, floor, person_ids=frozenset(), rule_lines=None):
+    rule_lines = rule_lines or {}
     out, changed = [], 0
     for line in lines:
         # D30 binds the model. A line the person edited is exempt, and which
         # lines those are comes from the harness (`person_ids`), never from a
         # line's own rule id, which a model in the tool loop can write.
-        if not _is_rule_line(line) and line.get("file_id") not in person_ids and (
+        if not _is_rule_line(line, rule_lines) and line.get("file_id") not in person_ids and (
             line.get("action") == "quarantine" or line.get("category") == rules_planner.QUARANTINE
         ):
             line = g6.to_needs_your_look(line, D30_REASON)
@@ -103,8 +112,9 @@ def validate(conn, run_id, root, plan_id, lines, events, *, policy_=None,
     policy_ = policy_ or policy_module.DEFAULT
 
     journal_events(conn, run_id, events)
+    rule_lines = {row["file_id"]: row for row in rules_planner.plan_rows(conn, run_id, root)}
     lines, changed = _backstop(conn, run_id, list(lines), policy_.confidence_floor,
-                               person_ids)
+                               person_ids, rule_lines)
 
     scan_ids = {row["scan_id"] for row in store.scan_files(conn, run_id)}
     refusals = g4.check(lines, policy_=policy_, known_file_ids=scan_ids)
