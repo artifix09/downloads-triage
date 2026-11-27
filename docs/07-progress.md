@@ -16,7 +16,7 @@ Update this at the end of every session. Newest entry first.
   - Milestone: M7, the engine API.
   - Done: steps 3 to 8 and the acceptance test: `f236d67` edit (D55, D56), `c097360` Stop (B.2), `5179e74` /events (D52), `0dae1c7` Ollama started by the engine (D54), `9949299` settings show the keep list and saved rules read-only (D57, the owner's answer today), `1934638` crash recovery over the API (B.3) and the root resolved once, `872ac93` the end-to-end API run against the eval runner, `e878fb0` two more security checks, `0a02f7a` concurrent journal appends and forged tool-loop rule ids (report heading 8, gaps 2 and 5).
   - Tests and eval results: full suite, Windows, Git Bash, on `0a02f7a`: **1920 passed, 4 skipped** (692.5 s), nothing deselected (on `e878fb0`: 1917 passed, 4 skipped). 144 M7 tests in 8 files, and 3 more in `test_journal.py` and `test_validate.py`. The API run with the good mock scores 10/10 on both seeds, line for line the eval runner's scorecard.
-  - Next step: CI on the pull request; the owner's answers to the report's heading 9.
+  - Next step: CI on the pull request, and the review of #8 and #9. D58 and D59 recorded at the owner's direction to decide; no questions open.
   - Open questions: the report's heading 9.
 
 ### M7 milestone report
@@ -92,7 +92,7 @@ Mode: the good mock (CI has no model), through the API end to end. Fixture: the 
 3. **The "fault-injected slow executor" in the Stop tests is a monkeypatched slow move in the test**, not a new switch in `executor/fault.py`, so no test-only code was added to the executor.
 4. **Settings take the mode only** (D57, the owner's answer): the keep list and saved rules are shown, not edited.
 5. **`/events` sends no counts.** D52 says each event carries "the counts the entry already holds"; those counts are inside the entry's free-text output, which can hold file names, so no part of it is sent.
-6. **The launcher's `--data` is required.** An M2 test forbids any engine module naming LOCALAPPDATA (heading 9, question 1).
+6. **The launcher's `--data` is required** (D58): an M2 test forbids any engine module naming LOCALAPPDATA, so the app passes the folder.
 
 ## 7. New dependencies
 
@@ -106,19 +106,18 @@ None beyond D49's starlette 1.10.0 and uvicorn 0.54.0 (already in `uv.lock` thro
 4. An Undo in progress cannot be stopped (409): stopping it halfway would leave a run half put back.
 5. **Pre-existing, found and fixed in M7:** in the tool-loop path (the CI mocks), a line's `rule_id` comes from the model, so a model could label a quarantine `rules.*` and pass the D30 backstop. Validate now believes a rule id only when the rules planner made that very line for that file (same rule, action, category and target); otherwise the line is the model's and D30 applies. `tests/test_validate.py::test_a_line_claiming_a_rule_that_did_not_make_it_is_a_model_line` failed before the fix. `::test_g5_still_locks_on_the_merged_plan` used a forged rule id to reach G5 past D30; that route is now closed, so it reaches G5 the one way left, a person's quarantine (D55), and G5 still refuses.
 6. **Pre-existing, found in M7:** the full suite prints 15 "Windows fatal exception: code 0xc0000002" stack dumps from inside Windows OCR (`engine/ocr.py`, WinRT under asyncio), in `test_dev_cli.py` and `test_toolset.py`. They are handled (every test passes); the same 15 are in the M6 suite logs of `cfe84c8` and `cda4d6c`. Never investigated.
-7. `small` mode is rule-only until a digest is pinned for qwen3.5:2b (question 2).
+7. `small` mode is rule-only until qwen3.5:2b passes the gates and is pinned (D59).
 8. The real model has not been run through the API.
 
 ## 9. Open questions for the owner or the architect
 
-1. Where does the installed app keep its data? Kept for now: the app must pass `--data`, which keeps the M2 rule that no engine module names a real data location. The alternative is one exemption for the launcher to default to `%LOCALAPPDATA%\Triage`.
-2. Pin a digest for qwen3.5:2b (it needs a pull and a check by the owner)? Kept for now: `small` is rule-only, with the reason shown.
+None open. The two questions of the first draft that needed a decision were decided at the owner's direction (2026-11-28) and recorded: **D58**, the engine never chooses its data folder (the app passes `--data`; the Tauri app will pass `%LOCALAPPDATA%\Triage`); **D59**, a model mode is offered only after its model passes the docs/06 gates on both seeds, so `small` stays rule-only until qwen3.5:2b is evaluated and pinned.
 
 Questions 3 and 4 of the first draft (the tool-loop `rule_id` and the journal's concurrent appends) were closed in code at the owner's "do the best you can" (2026-11-28); see heading 8, gaps 2 and 5.
 
 ## 10. Next step
 
-CI on both platforms on this pull request (based on `m6-windows` while #8 is open; retargeted to `main` once it merges); the review of #8 and of this one; the owner's answers above. Then M8, the app.
+CI on both platforms on this pull request (based on `m6-windows` while #8 is open; retargeted to `main` once it merges); the review of #8 and of this one. Then M8, the app, which passes the data folder (D58).
 
 - 2026-11-27 (session 17): M7 steps 1 and 2 built, tests first. Local only, on `m7-engine-api`.
   - Date: 2026-11-27

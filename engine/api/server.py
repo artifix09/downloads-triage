@@ -51,8 +51,8 @@ def downloads_folder():
 def parse(argv):
     parser = argparse.ArgumentParser(prog="engine.api.server")
     parser.add_argument("--dev-root", help="a temporary fixture root, for development only")
-    # Required: no engine module names a real data location (tests/test_store.py).
-    # The app that launches the engine passes the person's data folder.
+    # Required (D58): the engine never chooses its data folder, so no engine
+    # module names a real location (tests/test_store.py). The app passes it.
     parser.add_argument("--data", required=True, help="the data folder")
     return parser.parse_args(argv)
 

@@ -192,6 +192,7 @@ def test_no_ollama_gives_rule_only_mode(host):
 def test_small_mode_has_no_pinned_digest_yet_so_it_is_rule_only(fake_env, host):
     prepared = models.factory(FAKE, host=host)("small")
     assert prepared.deps.classifier.kind == "rules"
+    assert "D59" in prepared.deps.classifier.reason
     assert not ollama_process.answering(host), "no server is started for a model with no pin"
     prepared.release()
 

@@ -20,8 +20,9 @@ from typing import Callable
 from engine import graph, ollama_process, ollama_transport
 
 # mode: (Ollama tag, pinned digest). The 4B digest is the one M5's model check
-# recorded and every M6 run checked. No digest has been recorded for the 2B
-# model yet, so "small" is rule-only until the owner pins one (docs/07).
+# recorded and every M6 run checked. D59: a mode is offered only after its
+# model passes the docs/06 gates on both seeds, with the digest from that run;
+# the 2B model has not been evaluated, so "small" is rule-only until it is.
 MODELS = {
     "local": ("qwen3.5:4b", "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"),
     "small": ("qwen3.5:2b", None),
@@ -50,7 +51,7 @@ def factory(command, *, host=ollama_process.DEFAULT_HOST):
             return _rules("rule-only mode, chosen in settings")
         name, pinned = MODELS[mode]
         if pinned is None:
-            return _rules(f"no digest is pinned for {name} yet; rule-only mode")
+            return _rules(f"{name} has not passed the evaluation yet (D59); rule-only mode")
         server = ollama_process.ensure(command, host=host)
         if server is None:
             return _rules("Ollama is not installed, or did not start; rule-only mode")
