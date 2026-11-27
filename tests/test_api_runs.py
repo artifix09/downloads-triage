@@ -452,3 +452,106 @@ def test_why_answers_from_the_edited_plan_after_approval(client):
     why = client.get(f"/history/{run_id}/why/{n}", headers=AUTH).json()["why"]
     assert "keep where it is" in why
     assert graph.PERSON_RULE in why
+
+
+# Stop (M7 B.2). The API never writes the journal: the worker that acts on
+# the press journals stop_requested, then run_stopped.
+
+
+def stop(client):
+    return client.post("/stop", headers=AUTH, json={})
+
+
+def stop_events(data_dir, run_id):
+    conn = store.connect(data_dir)
+    try:
+        return [(e["actor"], e["event"]) for e in journal.entries(conn, run_id)
+                if e["event"] in ("stop_requested", "run_stopped")]
+    finally:
+        conn.close()
+
+
+def test_stop_with_nothing_running_is_refused(client):
+    assert stop(client).status_code == 409
+
+
+def test_stop_at_the_approval_question_ends_the_run(client, root, data_dir):
+    before = manifest(root)
+    run_id = start_and_wait(client)
+    assert stop(client).status_code == 202
+    now = wait_for(client, finished)
+    assert now["status"] == graph.STOPPED
+    assert manifest(root) == before
+    assert stop_events(data_dir, run_id) == [("person", "stop_requested"),
+                                             ("agent", "run_stopped")]
+    start(client)
+
+
+@pytest.fixture
+def slow_moves(monkeypatch):
+    """Each move takes a moment, so a Stop can land mid-apply."""
+    from executor import apply as apply_module
+
+    real_move = apply_module.operations.move
+    started = []
+
+    def slow_move(*args, **kwargs):
+        started.append(1)
+        time.sleep(0.4)
+        return real_move(*args, **kwargs)
+
+    monkeypatch.setattr(apply_module.operations, "move", slow_move)
+    return started
+
+
+def test_stop_during_apply_offers_undo_and_undo_restores(client, root, data_dir, slow_moves):
+    before = manifest(root)
+    run_id = start_and_wait(client)
+    approve(client, the_plan(client))
+    deadline = time.monotonic() + 30
+    while not slow_moves and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert stop(client).status_code == 202
+    now = wait_for(client, waiting_for(graph.WAITING_UNDO))
+    assert now["status"] == graph.STOPPED
+    # The undo offer stays: nothing answered it on the person's behalf.
+    time.sleep(0.3)
+    assert current(client)["waiting_for"] == graph.WAITING_UNDO
+    assert stop_events(data_dir, run_id) == [("person", "stop_requested"),
+                                             ("executor", "run_stopped")]
+    assert client.post("/undo", headers=AUTH, json={"run_id": run_id}).status_code == 202
+    wait_for(client, finished)
+    assert manifest(root) == before
+
+
+def test_stop_at_the_undo_offer_keeps_things_as_they_are(client, root, slow_moves):
+    run_id = start_and_wait(client)
+    approve(client, the_plan(client))
+    while not slow_moves:
+        time.sleep(0.02)
+    stop(client)
+    wait_for(client, waiting_for(graph.WAITING_UNDO))
+    partly = manifest(root)
+    assert stop(client).status_code == 202
+    now = wait_for(client, finished)
+    assert now["status"] == graph.STOPPED
+    assert manifest(root) == partly
+    start(client)
+
+
+def test_an_undo_in_progress_cannot_be_stopped(client, slow_moves, monkeypatch):
+    from executor import undo as undo_module
+
+    run_id = start_and_wait(client)
+    approve(client, the_plan(client))
+    wait_for(client, finished)
+    real = undo_module.undo_run
+
+    def slow_undo(*args, **kwargs):
+        time.sleep(1.0)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(undo_module, "undo_run", slow_undo)
+    client.post("/undo", headers=AUTH, json={"run_id": run_id})
+    assert stop(client).status_code == 409
+    wait_for(client, finished)

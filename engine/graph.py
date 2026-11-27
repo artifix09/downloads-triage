@@ -40,6 +40,7 @@ from engine import (
     agent_loop,
     classify as classify_module,
     edits as edits_module,
+    stop as stop_module,
     flagging,
     gateway,
     journal,
@@ -73,6 +74,10 @@ CANCELLED = "cancelled"
 STOPPED = "stopped"
 HALTED = "halted"
 UNDONE = "undone"
+# M7 B.2: Stop. The executor journals the same event when it stops mid-apply.
+STOP = "stop"
+RUN_STOPPED = apply_module.RUN_STOPPED
+PERSON_STOPPED = classify_module.PERSON_STOPPED
 
 BUDGET = classify_module.BUDGET
 MODEL_IS_DOWN = classify_module.MODEL_IS_DOWN
@@ -166,6 +171,9 @@ class Deps:
     # D44: an optional check on the names the D34 cap left out, run before the
     # model call; a reason stops the run. Supplied by the eval runner.
     batch_check: Optional[Callable] = None
+    # M7 B.2: asked between nodes, around the model call and before every
+    # file the executor touches. The API binds it to the run's Stop button.
+    should_stop: Callable = lambda: False
 
 
 @dataclass
@@ -226,11 +234,21 @@ def _build(deps, saver):
             flagging.flag_scan(conn, state["run_id"], state["root"], policy_=policy_)
         return {}
 
+    def person_stop(conn, run_id, where, **extra):
+        stop_module.journal_request(conn, run_id, deps.should_stop)
+        journal.append(
+            conn, run_id, actor="agent", event=RUN_STOPPED,
+            output_=f"{PERSON_STOPPED} at {where}; nothing more runs",
+        )
+        return {"status": STOPPED, "stop_reason": PERSON_STOPPED, **extra}
+
     def classify_node(state):
         run_id, root = state["run_id"], state["root"]
         classifier = deps.classifier
         with _Conn(state) as conn:
             _enter(conn, run_id, "classify")
+            if deps.should_stop():
+                return person_stop(conn, run_id, "before classify", plan_id=None)
             if classifier.kind == "rules":
                 result = classify_module.rules_only(
                     conn, run_id, root, state["plan_id"], policy_=policy_,
@@ -241,13 +259,17 @@ def _build(deps, saver):
                     conn, run_id, root, state["plan_id"], model=classifier.model,
                     endpoint=classifier.endpoint, policy_=policy_,
                     started_at=state["started_at"], clock=deps.clock, sleep=deps.sleep,
-                    batch_check=deps.batch_check,
+                    batch_check=deps.batch_check, should_stop=deps.should_stop,
                 )
             else:
                 result = classify_module.tool_loop(
                     conn, run_id, root, state["plan_id"], state["data_dir"],
                     model_factory=classifier.model_factory, policy_=policy_, sleep=deps.sleep,
                 )
+            if result.stop_reason == PERSON_STOPPED:
+                return person_stop(conn, run_id, "the model call", plan_id=None)
+            if not result.stop_reason and deps.should_stop():
+                return person_stop(conn, run_id, "after the model answered", plan_id=None)
         update = {
             "draft_id": result.draft_id,
             "model_calls": result.calls,
@@ -306,6 +328,8 @@ def _build(deps, saver):
             _enter(conn, run_id, "validate")
             if state.get("edits") is not None:
                 return edit_round(state, conn)
+            if deps.should_stop():
+                return person_stop(conn, run_id, "before validate")
             lines = [dict(row) for row in store.plan_lines(conn, state["draft_id"])]
             result = validate.validate(
                 conn, run_id, state["root"], state["plan_id"], lines, (), policy_=policy_
@@ -318,6 +342,12 @@ def _build(deps, saver):
         run_id = state["run_id"]
         with _Conn(state) as conn:
             _enter(conn, run_id, "approve")
+
+        if deps.should_stop():
+            # Stop pressed while validate ran: never ask a question nobody
+            # will answer. Safe before the interrupt: a stopped run ends here.
+            with _Conn(state) as conn:
+                return person_stop(conn, run_id, "before the approval question")
 
         shown = {
             "waiting_for": WAITING_APPROVAL,
@@ -340,6 +370,8 @@ def _build(deps, saver):
         # Side effects only from here: LangGraph runs this node again from the
         # top on every resume, and the interrupts above replay their answers.
         with _Conn(state) as conn:
+            if STOP in (decision, g7_decision):
+                return person_stop(conn, run_id, "the approval question")
             if decision != APPROVE:
                 journal.append(
                     conn, run_id, actor="person", event=PLAN_CANCELLED, input_=state["plan_id"],
@@ -382,11 +414,15 @@ def _build(deps, saver):
         with _Conn(state) as conn:
             _enter(conn, state["run_id"], "apply")
             summary = apply_module.apply_plan(
-                conn, state["run_id"], state["plan_id"], state["root"]
+                conn, state["run_id"], state["plan_id"], state["root"],
+                should_stop=deps.should_stop,
             )
         counts = {k: len(v) for k, v in summary.items() if isinstance(v, list)}
         update = {"applied": counts}
-        if summary["halted"]:
+        if summary["stopped"]:
+            # The executor journaled run_stopped itself, where it stopped.
+            update.update(status=STOPPED, stop_reason=PERSON_STOPPED)
+        elif summary["halted"]:
             update.update(status=HALTED, stop_reason=summary["halt_reason"])
         else:
             update["status"] = APPLIED
@@ -401,6 +437,9 @@ def _build(deps, saver):
             "plan_id": state["plan_id"],
             "halt_reason": state.get("stop_reason"),
         }))
+        if decision == STOP:
+            with _Conn(state) as conn:
+                return person_stop(conn, state["run_id"], "the undo offer")
         if decision != UNDO:
             return {}
         with _Conn(state) as conn:
@@ -429,7 +468,11 @@ def _build(deps, saver):
         return "apply" if state.get("approval_id") and not state.get("status") else "done"
 
     def after_apply(state):
-        return "undo" if state.get("status") == HALTED else "done"
+        if state.get("status") == HALTED:
+            return "undo"
+        if state.get("status") == STOPPED and (state.get("applied") or {}).get("done"):
+            return "undo"
+        return "done"
 
     builder = StateGraph(State)
     for name, function in (

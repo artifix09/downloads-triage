@@ -28,6 +28,7 @@ the validate node judges. Only ids pass through the graph's state.
 from __future__ import annotations
 
 import hashlib
+import threading
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -51,6 +52,41 @@ G11_REFUSED = "G11 refused to send the batch"
 MODEL_NOT_NEEDED = "model_not_needed"
 # M7, D54: rule-only mode, chosen in settings or forced by a missing model.
 MODEL_NOT_USED = "model_not_used"
+# M7 B.2: the person pressed Stop.
+PERSON_STOPPED = "the person pressed Stop"
+STOP_POLL_SECONDS = 0.05
+
+
+def _stoppable(ask, should_stop):
+    """Run `ask`, but give up on it the moment the person presses Stop.
+
+    The call runs on its own thread and the run waits on two things at once:
+    the answer, or the stop. On a stop the answer is abandoned, so a slow
+    model never holds the stop up. The request itself is not closed (the
+    client is not safe to close from another thread); the Ollama the engine
+    started for the run is stopped with the run (D54), which ends it there.
+    """
+    if should_stop is None:
+        return ask()
+    if should_stop():
+        raise gateway.StopRequested(PERSON_STOPPED)
+    box, done = {}, threading.Event()
+
+    def run():
+        try:
+            box["value"] = ask()
+        except BaseException as error:  # noqa: BLE001 - handed back below
+            box["error"] = error
+        finally:
+            done.set()
+
+    threading.Thread(target=run, name="triage-model-call", daemon=True).start()
+    while not done.wait(STOP_POLL_SECONDS):
+        if should_stop():
+            raise gateway.StopRequested(PERSON_STOPPED)
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
 MODEL_BATCH_SENT = "model_batch_sent"
 MODEL_BATCH_CAPPED = "model_batch_capped"
 # D44: a check the caller passes in, run on the names the cap left out, before
@@ -104,7 +140,7 @@ def rules_only(conn, run_id, root, plan_id, *, policy_, reason="rule-only mode")
 
 
 def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, clock,
-          sleep=None, batch_check=None):
+          sleep=None, batch_check=None, should_stop=None):
     rows = rules_planner.plan_rows(conn, run_id, root)
     scanned = {row["scan_id"]: row for row in store.scan_files(conn, run_id)}
     selection = model_batch.select(rows, scanned)
@@ -179,12 +215,14 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
             raise TimeoutError(g3.OUT_OF_TIME)
         if hasattr(model, "timeout"):
             model.timeout = left
-        return model(payload_)
+        return _stoppable(lambda: model(payload_), should_stop)
 
     try:
         reply = gateway.ask(session, payload, model=within_time, endpoint=endpoint, sleep=sleep)
     except g11.DataWouldLeave:
         return Classified(None, G11_REFUSED, stats=stats)
+    except gateway.StopRequested:
+        return Classified(None, PERSON_STOPPED, calls=1, stats=stats)
     except gateway.ModelDown:
         if _time_left(policy_, started_at, clock) <= 0:
             _budget_spent(conn, run_id, g3.OUT_OF_TIME)

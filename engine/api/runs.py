@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from engine import graph, store
+from engine.stop import StopFlag
 from executor import undo as undo_module
 
 log = logging.getLogger("triage.api")
@@ -46,6 +47,8 @@ class _Current:
     status: Optional[graph.Status] = None
     error: Optional[str] = None
     undo: Optional[dict] = field(default=None)
+    flag: StopFlag = field(default_factory=StopFlag)
+    stop_answered: bool = False
 
 
 def _new_run_id(conn):
@@ -68,7 +71,43 @@ class RunManager:
 
     def snapshot(self):
         with self._lock:
+            self._settle()
             return self._describe(self._current)
+
+    def _settle(self):
+        """A run that reached a question after Stop was pressed is answered
+        "stop" here, so a press can never be lost between the worker's last
+        check and its question."""
+        # Never at the undo offer: a stop during apply ends there on purpose,
+        # so that the person can still choose Undo.
+        current = self._current
+        if (current is not None and current.flag() and not current.stop_answered
+                and self._state(current) == WAITING
+                and current.status.waiting_for in (graph.WAITING_APPROVAL, graph.WAITING_G7)):
+            self._answer_stop(current)
+
+    def _answer_stop(self, current):
+        current.stop_answered = True
+        current.task = "stop"
+        current.error = None
+        self._spawn(current, lambda: graph.resume(
+            self.context.data_dir, current.run_id, current.deps, graph.STOP,
+            by="the person"))
+
+    def stop(self):
+        """The person pressed Stop (M7 B.2). Returns the run id."""
+        with self._lock:
+            current = self._current
+            state = None if current is None else self._state(current)
+            if state not in (WORKING, WAITING):
+                raise NotWaiting("nothing is running")
+            if current.task == "undo" and state == WORKING:
+                raise Busy("Undo is putting files back; it cannot be stopped and"
+                           " finishes on its own")
+            current.flag.press()
+            if state == WAITING and not current.stop_answered:
+                self._answer_stop(current)
+            return current.run_id
 
     def _state(self, current):
         if current.thread is not None and current.thread.is_alive():
@@ -104,6 +143,7 @@ class RunManager:
     def waiting(self):
         """(run id, the interrupt shown) if a run is waiting for the person."""
         with self._lock:
+            self._settle()
             current = self._current
             if current is None or self._state(current) != WAITING:
                 return None
@@ -135,9 +175,10 @@ class RunManager:
             finally:
                 conn.close()
             current = _Current(run_id=run_id, task="run", deps=deps)
+            current.deps = _bound(deps, current.flag)
             self._current = current
             self._spawn(current, lambda: graph.start(
-                self.context.data_dir, self.context.root, run_id, deps))
+                self.context.data_dir, self.context.root, run_id, current.deps))
             return run_id
 
     def edit_rounds(self):
@@ -150,6 +191,7 @@ class RunManager:
     def answer(self, decision, *, expect, task, edits=None):
         """Answer the run's question. `expect` is the question it must be."""
         with self._lock:
+            self._settle()
             current = self._current
             if current is None or self._state(current) != WAITING:
                 raise NotWaiting("no run is waiting for an answer")
@@ -200,7 +242,14 @@ class RunManager:
         deps = _status_deps()
         status = graph.status(self.context.data_dir, open_runs[0], deps)
         if status.waiting_for:
-            self._current = _Current(run_id=open_runs[0], task="run", deps=deps, status=status)
+            current = _Current(run_id=open_runs[0], task="run", deps=deps, status=status)
+            current.deps = _bound(deps, current.flag)
+            self._current = current
+
+
+def _bound(deps, flag):
+    """The run's Deps with its Stop flag in place of the default."""
+    return graph.Deps(**{**deps.__dict__, "should_stop": flag})
 
 
 def _status_deps():

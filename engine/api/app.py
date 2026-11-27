@@ -205,6 +205,11 @@ def create_app(context, *, token, port, origins=()):
                                 edits=body["edits"])
         return JSONResponse({"run_id": run_id}, status_code=202)
 
+    async def stop(request):
+        await _body(request, {})
+        run_id = manager.stop()
+        return JSONResponse({"run_id": run_id}, status_code=202)
+
     async def cancel(request):
         # At approval or G7: nothing moves. At the undo offer after a halt: the
         # person keeps things as they are, and the run ends as halted. Either
@@ -278,7 +283,7 @@ def create_app(context, *, token, port, origins=()):
         Route("/approve", _guarded(approve), methods=["POST"]),
         Route("/edit", _guarded(edit), methods=["POST"]),
         Route("/cancel", _guarded(cancel), methods=["POST"]),
-        Route("/stop", not_built, methods=["POST"]),
+        Route("/stop", _guarded(stop), methods=["POST"]),
         Route("/undo", _guarded(undo), methods=["POST"]),
         Route("/history", _guarded(history), methods=["GET"]),
         Route("/history/{run_id}/why/{line_no:int}", _guarded(explain), methods=["GET"]),
