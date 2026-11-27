@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
-from engine import graph, journal, store, why
+from engine import graph, journal, memory, store, why
 from engine.api import runs
 from engine.api.security import Door
 
@@ -342,9 +342,14 @@ def create_app(context, *, token, port, origins=()):
                     raise BadRequest(f"mode must be one of {', '.join(MODES)}")
                 store.set_setting(conn, context.root, "mode", body["mode"])
             mode = store.get_setting(conn, context.root, "mode")
+            saved = memory.saved(conn, context.root)
         finally:
             conn.close()
-        return JSONResponse({"mode": mode, "modes": list(MODES)})
+        # The keep list and saved rules are shown, not edited (the owner,
+        # 2026-11-28): today only the tool-loop path reads them, so an edit
+        # here would promise an effect a real run does not have.
+        return JSONResponse({"mode": mode, "modes": list(MODES), "editable": ["mode"],
+                             "keep": saved["keep"], "rules": saved["rules"]})
 
     routes = [
         Route("/start", _guarded(start), methods=["POST"]),

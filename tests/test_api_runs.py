@@ -555,3 +555,27 @@ def test_an_undo_in_progress_cannot_be_stopped(client, slow_moves, monkeypatch):
     client.post("/undo", headers=AUTH, json={"run_id": run_id})
     assert stop(client).status_code == 409
     wait_for(client, finished)
+
+
+# The keep list and saved rules: shown, read-only (the owner, 2026-11-28).
+# Today only the tool-loop path reads them, so nothing may suggest that
+# editing them changes a real run.
+
+
+def test_settings_show_the_keep_list_and_saved_rules_read_only(client, root, data_dir):
+    from engine import memory
+
+    conn = store.connect(data_dir)
+    try:
+        memory.keep(conn, root, match_kind=memory.MATCH_EXTENSION, pattern=".iso")
+        memory.save_rule(conn, root, match_kind=memory.MATCH_NAME, pattern="invoice",
+                         category="Important", subfolder="Finance")
+    finally:
+        conn.close()
+    settings = client.get("/settings", headers=AUTH).json()
+    assert settings["keep"] == [{"match_kind": "extension", "pattern": ".iso"}]
+    assert settings["rules"][0]["pattern"] == "invoice"
+    assert settings["rules"][0]["category"] == "Important"
+    assert settings["editable"] == ["mode"]
+    for body in ({"keep": []}, {"rules": []}, {"mode": "rules", "keep": []}):
+        assert client.put("/settings", headers=AUTH, json=body).status_code == 400
