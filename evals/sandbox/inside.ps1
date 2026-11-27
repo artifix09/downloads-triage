@@ -33,9 +33,10 @@ Write-Host "memory   : $([int]($os.TotalVisibleMemorySize/1KB)) MB total, $([int
 
 # --- 1. a writable copy of the stage ---------------------------------------
 Write-Host "copying the stage to $Work ..."
+. (Join-Path $PSScriptRoot 'copy-stage.ps1')
 New-Item -ItemType Directory -Path $Work | Out-Null
 foreach ($part in 'repo', 'uv', 'ollama', 'python', 'uvcache', 'models') {
-    Copy-Item -LiteralPath (Join-Path $StageDir $part) -Destination (Join-Path $Work $part) -Recurse
+    Copy-StageTree (Join-Path $StageDir $part) (Join-Path $Work $part)
 }
 
 # --- 2. the Python environment, offline ------------------------------------

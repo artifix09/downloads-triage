@@ -161,3 +161,122 @@ def test_inside_never_deletes_or_moves():
     for forbidden in (r"\bRemove-Item\b", r"\bMove-Item\b", r"\bri\b", r"\bdel\b",
                       r"\berase\b", r"\brmdir\b", r"\brm\b", r"\bmv\b"):
         assert not re.search(forbidden, code, re.IGNORECASE), forbidden
+
+
+# --- copying the stage inside the Sandbox, without following links ----------
+# The first Sandbox run (2026-11-27) stopped at the copy: uv had left a link in
+# python\ (cpython-3.12-windows-x86_64-none) whose target is the host's absolute
+# path C:\TriageSandbox\stage\python\..., which does not exist inside the
+# Sandbox, where the stage is C:\stage. Copy-Item -Recurse followed it and
+# failed. The copy now lives in copy-stage.ps1, skips every link and names it.
+
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+
+import pytest  # noqa: E402
+
+COPY = KIT / "copy-stage.ps1"
+
+windows_only = pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the stage copy is Windows PowerShell over NTFS junctions; Windows only",
+)
+
+
+def _junction(link, target):
+    # mklink /J makes a junction even when the target does not exist, which is
+    # exactly what the Sandbox saw. It needs no admin.
+    done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def _copy(source, destination):
+    script = (f". '{COPY}'; "
+              f"Copy-StageTree -Source '{source}' -Destination '{destination}'")
+    return subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+        capture_output=True, text=True, timeout=120,
+    )
+
+
+def _stage_like(tmp_path):
+    """A python\ folder shaped like uv's: a real install and a link beside it."""
+    src = tmp_path / "python"
+    real = src / "cpython-3.12.15-windows-x86_64-none"
+    (real / "Lib").mkdir(parents=True)
+    (real / "python.exe").write_bytes(b"not really python")
+    (real / "Lib" / "os.py").write_text("x = 1\n", encoding="utf-8")
+    (src / ".lock").write_bytes(b"")
+    return src, real
+
+
+@windows_only
+def test_the_copy_skips_a_link_whose_target_is_missing(tmp_path):
+    src, real = _stage_like(tmp_path)
+    _junction(src / "cpython-3.12-windows-x86_64-none",
+              r"C:\TriageSandbox\no-such-stage\python\cpython-3.12.15-windows-x86_64-none")
+    dst = tmp_path / "w" / "python"
+    (tmp_path / "w").mkdir()
+
+    done = _copy(src, dst)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    copied = dst / real.name
+    assert (copied / "python.exe").read_bytes() == b"not really python"
+    assert (copied / "Lib" / "os.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert (dst / ".lock").is_file()
+    assert not (dst / "cpython-3.12-windows-x86_64-none").exists()
+    assert "skipped link" in done.stdout
+    assert "cpython-3.12-windows-x86_64-none" in done.stdout
+
+
+@windows_only
+def test_the_copy_never_follows_a_link_to_a_real_folder(tmp_path):
+    src, _ = _stage_like(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.txt").write_text("must not be copied", encoding="utf-8")
+    _junction(src / "elsewhere", outside)
+    dst = tmp_path / "w" / "python"
+    (tmp_path / "w").mkdir()
+
+    done = _copy(src, dst)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (dst / "elsewhere").exists()
+    assert not list(dst.rglob("private.txt"))
+    assert (outside / "private.txt").read_text(encoding="utf-8") == "must not be copied"
+
+
+@windows_only
+def test_the_copy_refuses_a_destination_that_exists_and_changes_nothing(tmp_path):
+    src, _ = _stage_like(tmp_path)
+    dst = tmp_path / "w" / "python"
+    dst.mkdir(parents=True)
+    (dst / ".lock").write_bytes(b"already here")
+
+    done = _copy(src, dst)
+
+    assert done.returncode != 0
+    assert (dst / ".lock").read_bytes() == b"already here"
+    assert not (dst / "cpython-3.12.15-windows-x86_64-none").exists()
+
+
+def test_inside_copies_every_stage_part_with_the_link_safe_copy():
+    code = _code(INSIDE)
+    assert "copy-stage.ps1" in code
+    assert "Copy-StageTree" in code
+    # The stage parts are never copied with a recursive Copy-Item again.
+    start = code.index("foreach ($part in")
+    loop = code[start:code.index("\n}", start)]
+    assert "Copy-StageTree" in loop
+    assert "Copy-Item" not in loop
+
+
+def test_the_stage_copy_never_deletes_moves_or_forces():
+    code = _code(COPY)
+    for forbidden in (r"\bRemove-Item\b", r"\bMove-Item\b", r"\bri\b", r"\bdel\b",
+                      r"\berase\b", r"\brmdir\b", r"\brm\b", r"\bmv\b", r"-Force\b",
+                      r"-Recurse\b", r"\bRename-Item\b", r"\bClear-Content\b"):
+        assert not re.search(forbidden, code, re.IGNORECASE), forbidden
