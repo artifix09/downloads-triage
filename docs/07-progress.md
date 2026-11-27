@@ -16,7 +16,7 @@ Update this at the end of every session. Newest entry first.
   - Milestone: M7, the engine API.
   - Done: steps 3 to 8 and the acceptance test: `f236d67` edit (D55, D56), `c097360` Stop (B.2), `5179e74` /events (D52), `0dae1c7` Ollama started by the engine (D54), `9949299` settings show the keep list and saved rules read-only (D57, the owner's answer today), `1934638` crash recovery over the API (B.3) and the root resolved once, `872ac93` the end-to-end API run against the eval runner, `e878fb0` two more security checks, `0a02f7a` concurrent journal appends and forged tool-loop rule ids (report heading 8, gaps 2 and 5).
   - Tests and eval results: full suite, Windows, Git Bash, on `0a02f7a`: **1920 passed, 4 skipped** (692.5 s), nothing deselected (on `e878fb0`: 1917 passed, 4 skipped). 144 M7 tests in 8 files, and 3 more in `test_journal.py` and `test_validate.py`. The API run with the good mock scores 10/10 on both seeds, line for line the eval runner's scorecard.
-  - Next step: CI on the pull request, and the review of #8 and #9. D58 and D59 recorded at the owner's direction to decide; no questions open.
+  - Next step: the review of #8 and #9 (CI green on #9, run 46070090860 on `171f11c`). D58 and D59 recorded at the owner's direction to decide; no questions open.
   - Open questions: the report's heading 9.
 
 ### M7 milestone report
@@ -41,7 +41,7 @@ M7, the engine API. Branch `m7-engine-api`, from `docs/briefs/M7-brief.md` and D
 
 | Check | Verdict | Evidence |
 |---|---|---|
-| CI is green on windows-latest and ubuntu-latest | **see the pull request's checks** | Local, Windows: 1920 passed, 4 skipped (the four M3 reserved-name cases). The M7 tests have Linux paths (process groups, no Job Object) that only CI will exercise |
+| CI is green on windows-latest and ubuntu-latest | **pass** | CI run [46070090860](https://github.com/artifix09/downloads-triage/actions/runs/46070090860) on `171f11c` (pull request #9): windows-latest 1920 passed / 4 skipped; ubuntu-latest 1898 passed / 26 skipped, the Windows-only tests. The run before it on `6a15380` (46067968156) failed 2 tests on ubuntu-latest, `test_ollama_process.py::test_release_stops_its_own_server_and_the_whole_tree` and `::test_release_all_stops_every_server_the_engine_still_owns`: they read `Server.pid` after release, when it was None. On Windows the same check had passed without checking anything. Fixed in `171f11c`: the pid is kept, the tests record it first and refuse a None. Local, Windows: 1920 passed, 4 skipped (the four M3 reserved-name cases). The M7 tests have Linux paths (process groups, no Job Object) that only CI will exercise |
 | A request without the token is refused, for every endpoint | **pass** | `tests/test_api_security.py::test_every_endpoint_refuses_a_request_without_the_token`, `::test_every_endpoint_refuses_a_wrong_token` (the endpoint list is read from the app, so a new endpoint is covered without editing the test), `::test_a_token_of_another_scheme_is_refused`, `::test_a_token_in_the_query_string_is_refused_even_with_the_header`, `::test_a_refused_request_changes_nothing_in_the_store`, and over a real socket `::test_the_launcher_prints_one_handshake_and_serves_only_with_the_token` |
 | The API reaches no file except through the graph | **pass** | `tests/test_write_boundary.py` scans `engine/api/` with the rest of the engine: no write or delete primitive; `run` allowed in the launcher only for uvicorn's server loop (`::test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop`). `::test_no_endpoint_takes_a_path_or_a_folder`, `test_api_runs.py::test_start_takes_no_fields`, `::test_settings_refuse_anything_else` |
 | The end-to-end API run gives the same scorecard as the eval runner, with the mock model, on both seeds | **pass** | `tests/test_api_e2e.py` (8, both seeds): over HTTP start, plan, approve, apply, events, undo, then `score`; equal to `evals.cli model --mock` then `undo` then `score` from the scorecard's title down (above it each copy names its own folders; the scoring time is left out); 10/10 both; chain intact; the event stream covers every entry and names no file |
@@ -100,7 +100,7 @@ None beyond D49's starlette 1.10.0 and uvicorn 0.54.0 (already in `uv.lock` thro
 
 ## 8. Known gaps and risks
 
-1. The Linux paths (process groups in place of the Job Object) are tested only by CI.
+1. The Linux paths (process groups in place of the Job Object) are tested only by CI, which passed them on `171f11c`.
 2. **Fixed in M7:** `journal.append` read the chain head before its write transaction, so two connections appending to one run could both write the same entry number (`tests/test_journal.py::test_two_connections_appending_at_once_keep_one_chain` reproduced `UNIQUE constraint failed` before the fix). It now takes the write lock (`BEGIN IMMEDIATE`) first. The API still never writes the journal; the run's worker does.
 3. A halted or stopped run that was waiting at the undo offer when the engine stopped is not adopted again after a restart; `/undo` on it still works (the executor's undo), but its graph checkpoint stays waiting.
 4. An Undo in progress cannot be stopped (409): stopping it halfway would leave a run half put back.
