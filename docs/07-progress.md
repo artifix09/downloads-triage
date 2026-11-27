@@ -11,6 +11,14 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-27 (session 17): M7 steps 1 and 2 built, tests first. Local only, on `m7-engine-api`.
+  - Date: 2026-11-27
+  - Milestone: M7, the engine API (D49 to D56, `docs/briefs/M7-brief.md`).
+  - Done: `62850ac` the front door (D50, D51): loopback-only bind, per-launch token, refusals for a query-string token (400), a wrong Host or a foreign Origin (403), a missing or wrong bearer (401), a body over 256 KB (413); the launcher prints `ready <port> <token>` once. `475ac89` runs (D53): one run at a time on a worker thread, /start, /plan, /approve (digest-bound, G7 as its own request), /cancel, /undo, /history, /why, /settings (mode only); a waiting run is adopted again after a restart; rule-only mode (D54) as a third classifier kind, journaled `model_not_used`. A halted run accepts Undo or "keep as is" (/cancel), so it cannot leave the engine busy.
+  - Tests and eval results: `tests/test_api_security.py` 22 and `tests/test_api_runs.py` 30, all pass. Full suite before the last fix: 1813 passed, 4 skipped, 1 failed (`test_no_engine_or_executor_module_names_a_real_data_location`: the launcher defaulted `--data` to LOCALAPPDATA). Fixed by making `--data` required; the API, store and boundary tests (210) pass after it.
+  - Next step: Stop mid-run (/stop), /edit with G4 to G7 revalidation and 3 rounds (D55, D56), /events as SSE from the journal (D52), the Ollama child process (D54), and the launcher's real deps factory (it passes `deps_factory=None` today, so /start on a launched engine fails until then).
+  - Open questions for the owner:
+    - Q1 Where does the production data folder come from? The engine may not name LOCALAPPDATA (an M2 test), so today the app must pass `--data`. Keep it that way (the Tauri app owns the location), or allow the launcher one exemption?
 - 2026-11-27 (session 16, end): M7 not started; a draft brief written instead, at the owner's choice.
   - Date: 2026-11-27
   - Milestone: M7, branch `m7-engine-api`, cut from `m6-windows` because #8 is not merged. Local only.
