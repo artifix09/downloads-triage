@@ -248,5 +248,33 @@ def test_the_launched_engine_runs_rule_only_end_to_end(temp_area):
                           timeout=10).status_code == 202
     finally:
         proc.terminate()
-        proc.communicate(timeout=20)
+        out, err = proc.communicate(timeout=20)
     assert manifest(root) == before
+    # The token is in no journal entry, no stored row and no log line.
+    assert token not in out and token not in err
+    for path in (temp_area / "data").iterdir():
+        if path.is_file():
+            assert token.encode("ascii") not in path.read_bytes(), path.name
+
+
+def test_a_refused_request_changes_nothing_in_the_store(app, client, tmp_path):
+    """Every endpoint, refused at the door, leaves the store as it was."""
+    from engine import store
+
+    def snapshot():
+        data = tmp_path / "data"
+        if not data.exists():
+            return None
+        conn = store.connect(data)
+        try:
+            return [tuple(row) for table in ("runs", "journal", "settings", "plans")
+                    for row in conn.execute(f"SELECT * FROM {table}")]
+        finally:
+            conn.close()
+
+    before = snapshot()
+    for method, path in _endpoints(app):
+        client.request(method, path, json={"mode": "rules"})
+        client.request(method, path, json={"mode": "rules"},
+                       headers={"Authorization": "Bearer " + "u" * 43})
+    assert snapshot() == before
