@@ -201,7 +201,7 @@ def _copy(source, destination):
 
 
 def _stage_like(tmp_path):
-    """A python\ folder shaped like uv's: a real install and a link beside it."""
+    r"""A python\ folder shaped like uv's: a real install and a link beside it."""
     src = tmp_path / "python"
     real = src / "cpython-3.12.15-windows-x86_64-none"
     (real / "Lib").mkdir(parents=True)
@@ -280,3 +280,57 @@ def test_the_stage_copy_never_deletes_moves_or_forces():
                       r"\berase\b", r"\brmdir\b", r"\brm\b", r"\bmv\b", r"-Force\b",
                       r"-Recurse\b", r"\bRename-Item\b", r"\bClear-Content\b"):
         assert not re.search(forbidden, code, re.IGNORECASE), forbidden
+
+
+# --- D48: Windows OCR's en-US pack, from the host into the Sandbox ------------
+# The Sandbox's own C:\Windows\OCR is empty and it cannot add the language
+# feature offline, so the second run stopped at its OCR check.
+
+OCR_PACK = r"C:\Windows\OCR\en-us\MsOcrRes.orp"
+
+
+def test_staging_copies_exactly_the_en_us_ocr_pack_from_windows():
+    code = _code(STAGE)
+    assert OCR_PACK in code
+    windows_paths = set(re.findall(r"C:\\Windows\\[^\s'\"]*", code, re.IGNORECASE))
+    assert windows_paths == {OCR_PACK}, windows_paths
+    assert "en-gb" not in code.lower()
+
+
+def test_staging_records_the_ocr_pack_and_checks_it_by_sha256():
+    code = _code(STAGE)
+    assert "copied-from-windows.txt" in code
+    at = code.index(OCR_PACK)
+    assert "Get-Sha256" in code[at:]
+
+
+def test_staging_never_changes_the_hosts_permissions():
+    code = _code(STAGE)
+    for forbidden in (r"\btakeown\b", r"\bicacls\b", r"\bSet-Acl\b"):
+        assert not re.search(forbidden, code, re.IGNORECASE), forbidden
+
+
+def test_inside_installs_the_pack_before_the_ocr_check():
+    code = _code(INSIDE)
+    install = code.index(r"ocr\en-us\MsOcrRes.orp")
+    assert install < code.index("ocr.available()")
+    assert install < code.index("evals.cli build")
+
+
+def test_inside_takes_over_only_the_sandboxs_ocr_folder():
+    code = _code(INSIDE)
+    for tool in ("takeown", "icacls"):
+        lines = [line for line in code.splitlines() if re.search(rf"\b{tool}\b", line, re.I)]
+        assert lines, tool
+        for line in lines:
+            assert "$OcrDir" in line, line
+    assert r"$OcrDir = 'C:\Windows\OCR'" in code
+
+
+def test_inside_copies_the_pack_without_overwriting():
+    code = _code(INSIDE)
+    copies = [line.strip() for line in code.splitlines() if "MsOcrRes" in line and "Copy" in line]
+    assert copies, "the pack is never copied"
+    for line in copies:
+        assert line.startswith("[System.IO.File]::Copy(") and line.endswith("$false)"), line
+    assert "Copy-Item" not in "\n".join(copies)

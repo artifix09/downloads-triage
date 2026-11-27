@@ -53,6 +53,19 @@ if ($LASTEXITCODE -ne 0) { throw "uv sync --offline --frozen failed" }
 $py = Join-Path $Work 'venv\Scripts\python.exe'
 Set-Location -LiteralPath $repo
 
+# --- 2b. Windows OCR's en-US pack (D48) ------------------------------------
+# The Sandbox's own C:\Windows\OCR is empty and belongs to TrustedInstaller.
+# Inside this disposable Sandbox only, take it over and add the staged pack.
+$OcrDir = 'C:\Windows\OCR'
+$ocrPack = Join-Path $StageDir 'ocr\en-us\MsOcrRes.orp'
+takeown /f $OcrDir /r /d y | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "could not take ownership of $OcrDir inside the Sandbox" }
+icacls $OcrDir /grant '*S-1-5-32-544:(OI)(CI)F' /t | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "could not grant Administrators access to $OcrDir inside the Sandbox" }
+New-Item -ItemType Directory -Path (Join-Path $OcrDir 'en-us') | Out-Null
+[System.IO.File]::Copy($ocrPack, (Join-Path $OcrDir 'en-us\MsOcrRes.orp'), $false)
+Write-Host "ocr pack : en-us sha256 $((Get-FileHash -LiteralPath (Join-Path $OcrDir 'en-us\MsOcrRes.orp') -Algorithm SHA256).Hash.ToLowerInvariant())"
+
 $ocr = & $py -c "from engine import ocr; print(ocr.available())"
 Write-Host "ocr      : available = $ocr"
 if ($ocr -ne 'True') { throw "Windows OCR is not available in the Sandbox; the run would not test B.1" }

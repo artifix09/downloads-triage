@@ -148,13 +148,32 @@ foreach ($item in $copied) {
 }
 Set-Content -LiteralPath (Join-Path $Stage 'copied-from-profile.txt') -Value $log -Encoding utf8
 
+# --- 6. Windows OCR's en-US language pack (D48), copied ----------------------
+# Windows Sandbox ships with an empty C:\Windows\OCR and cannot add the OCR
+# language feature offline. This one Microsoft file is the only thing read
+# from C:\Windows; inside.ps1 installs it into the Sandbox's own folder.
+$ocrSrc = 'C:\Windows\OCR\en-us\MsOcrRes.orp'
+$ocrDst = Join-Path $Stage 'ocr\en-us\MsOcrRes.orp'
+New-Item -ItemType Directory -Path (Split-Path -Parent $ocrDst) | Out-Null
+$ocrBefore = Get-Sha256 $ocrSrc
+Copy-Item -LiteralPath $ocrSrc -Destination $ocrDst
+if ((Get-Sha256 $ocrSrc) -ne $ocrBefore) { throw "the source changed or is missing: $ocrSrc" }
+if ((Get-Sha256 $ocrDst) -ne $ocrBefore) { throw "the copy does not match its source: $ocrDst" }
+Set-Content -LiteralPath (Join-Path $Stage 'copied-from-windows.txt') -Encoding utf8 -Value @(
+    "# Files copied from C:\Windows into the stage (D48). Copied; the source was left as it was.",
+    "# source | stage copy | bytes | sha256 | source still present and unchanged",
+    "$ocrSrc | $ocrDst | $((Get-Item -LiteralPath $ocrSrc).Length) | $ocrBefore | yes"
+)
+Write-Host "ocr pack : en-us sha256 $ocrBefore"
+
 $summary = @(
     "staged   : $(Get-Date -Format o)",
     "commit   : $sha",
     "uv       : $UvVersion  sha256 $uvExpected",
     "ollama   : $OllamaVersion  sha256 $olExpected",
     "python   : $PythonVersion (uv-managed, in python\)",
-    "model    : $Model  ($($digests.Count) blobs and the manifest, see copied-from-profile.txt)"
+    "model    : $Model  ($($digests.Count) blobs and the manifest, see copied-from-profile.txt)",
+    "ocr pack : en-us  sha256 $ocrBefore  (see copied-from-windows.txt)"
 )
 Set-Content -LiteralPath (Join-Path $Stage 'STAGED.txt') -Value $summary -Encoding utf8
 $summary | ForEach-Object { Write-Host $_ }

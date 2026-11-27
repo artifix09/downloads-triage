@@ -3,7 +3,7 @@
 How to repeat the live run: a fresh fixture inside Windows Sandbox, with the real model, through scan, plan, approve, apply, undo and score. The kit is in `evals/sandbox/`, and `tests/test_sandbox_kit.py` pins its safety settings.
 
 ## What goes in, and what never does
-- In: a `git archive` of one commit; uv 0.13.5 and Ollama 0.40.14, downloaded from their GitHub releases with their sha256 checked; a uv-managed CPython 3.12 and the locked wheels, downloaded by the staged uv; and the qwen3.5:4b manifest and the 8 blobs it names, **copied** from `%USERPROFILE%\.ollama\models` (D40 (2)). That model is the only thing read from the profile, and `C:\TriageSandbox\stage\copied-from-profile.txt` lists every file with its sha256 and confirms each source is still present and unchanged.
+- In: a `git archive` of one commit; uv 0.13.5 and Ollama 0.40.14, downloaded from their GitHub releases with their sha256 checked; a uv-managed CPython 3.12 and the locked wheels, downloaded by the staged uv; and the qwen3.5:4b manifest and the 8 blobs it names, **copied** from `%USERPROFILE%\.ollama\models` (D40 (2)). That model is the only thing read from the profile, and `C:\TriageSandbox\stage\copied-from-profile.txt` lists every file with its sha256 and confirms each source is still present and unchanged. And one Microsoft OS file, Windows OCR's en-US language pack `C:\Windows\OCR\en-us\MsOcrRes.orp`, **copied** and listed with its sha256 in `copied-from-windows.txt` (D48): Windows Sandbox ships with an empty `C:\Windows\OCR` and cannot add the language feature without network.
 - Never: anything else from `%USERPROFILE%`, the owner's Downloads, Documents, Desktop or Pictures, or the host's Ollama server. Sandbox networking is off, so a host server could not be reached anyway, and G11 would refuse anything that is not loopback.
 
 ## Settings (`evals/sandbox/triage.wsb`)
@@ -25,7 +25,7 @@ How to repeat the live run: a fresh fixture inside Windows Sandbox, with the rea
 3. **Close the browser and other large programs.** The Sandbox takes up to 8 GB, and the model runner about 3.8 GB of it.
 4. **Open the Sandbox:** double-click `evals\sandbox\triage.wsb`. At logon, a PowerShell window runs `C:\stage\repo\evals\sandbox\inside.ps1`, which:
    1. copies the stage to `C:\w` inside the Sandbox with `copy-stage.ps1`, which never follows a link and names each one it leaves out (uv leaves one in `python\` that points at the host's absolute stage path; following it stopped the first run on 2026-11-27);
-   2. runs `uv sync --offline --frozen` and stops if Windows OCR is not available;
+   2. runs `uv sync --offline --frozen`; takes ownership of the Sandbox's own (disposable) `C:\Windows\OCR` and copies the staged en-US pack into it, without overwriting (D48); and stops if Windows OCR is still not available;
    3. starts a fresh `ollama serve` on 127.0.0.1:11434 and stops, before any run, if `/api/tags` does not give qwen3.5:4b the digest `d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04`;
    4. builds a fresh fixture in `C:\Windows\Temp\sb\s1729`, then runs `evals.cli model` (scan, classify, validate, approve, apply), `undo` and `score`, the same commands as on the host;
    5. stops the Ollama server.
