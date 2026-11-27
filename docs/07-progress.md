@@ -11,6 +11,152 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-27 (session 16, continued): M6 pushed for the first time and pull request #8 opened, not merged. The owner chose to report the 9-minute check as a fail and escalate it, with no design change.
+  - Date: 2026-11-27
+  - Milestone: M6, branch `m6-windows`, pull request #8.
+  - Done: the first CI run of the branch (46038021374 on `b63eb33`) failed one test on ubuntu-latest; `tests/test_scorecard_m3.py::test_the_image_scans_are_the_ones_waiting_for_ocr` now scores the realised key (`ab09115`). CI run 46040989725 on `ab09115`: green on both, windows-latest 1753 passed / 4 skipped, ubuntu-latest 1731 passed / 26 skipped (all Windows-only). The M6 report below is the pull request's description.
+  - Next step: the architect's review of #8 and the answer to the report's question 1.
+  - Open questions: the report's heading 9.
+
+### M6 milestone report
+## 1. Milestone
+
+M6, Windows specifics, and a fair test of the model. Branch `m6-windows`, from `docs/briefs/M6-brief.md`. One pull request, not merged. The PM was away from 2026-11-26; the owner answered for the architect where a decision was needed (D46, D47, D48 and the choices noted below), each marked "to be confirmed at the M6 review".
+
+**Verdict I expect: this milestone does not meet every acceptance check.** "Both seeds within 9 minutes" is not reliably met on the owner's PC: 3 of 6 real-model runs finished inside 540 s, and 2 were stopped by G3 at 600 s with nothing applied. Every run that applied passed every gate. This is escalated in heading 9, not worked around.
+
+## 2. What was built
+
+| Component | Implements |
+|---|---|
+| `engine/policy.py` | **G3**'s token budget 12,000 (D38, `policy-3`); **G11**'s two payload limits, 48,000 characters for the real model's batch call and 400,000 for the mock-only M4 tool loop (D38 addendum); the OCR cap, `ocr_seconds` 60 and `ocr_image_bytes` 10 MB (`policy-4`) |
+| `engine/agent_loop.py` | the tool loop refuses any model not declared a mock, before anything is sent (D38 addendum) |
+| `engine/ocr.py` | Windows OCR through pywinrt 3.2.1 (D40 (1)): one budget per run, images over the cap keep the M3 name-only check, `ocr_capped` and `ocr_finished` journaled; feeds the **G5** detectors and `peek_file`'s `ocr_text` (brief B.1; 03-harness-spec, OCR paragraph) |
+| `engine/scan.py` | a file another program holds open is skipped as "in use, skipped", journaled and listed; any other unreadable file as "unreadable" (brief B.2) |
+| `engine/zone.py` | the Zone.Identifier stream read read-only, 8 KB cap, host name only, never the URL; a hostile host refused under **G8** and journaled with nothing from the stream (brief B.3) |
+| `engine/model_batch.py`, `engine/classify.py` | the host as fact code `s` inside the G8 envelope; D43 short codes; D44 order ((b) files first) and the eval's hidden-cut stop; D45 plain answer lines parsed one by one, rejected lines journaled under **G4** by hash and length; a cut answer keeps its complete lines |
+| `engine/ollama_transport.py` | the answer cap, 512 tokens (D47) |
+| `engine/prompts/classify-v2.md` to `classify-v5.md` | v2 the download host; v3 D43; v4 D45; v5 D46 (an Important line names its sub-folder). Older versions kept |
+| `engine/why.py` | "why" shows the download host |
+| `evals/builder.py`, `evals/content.py`, `evals/spec.py` | the D39 groups: 20 hidden important, 10 unknown type (D42), 16 synthetic OCR scans (10 important, built only on Windows); 500 → 546 files |
+| `evals/scorecard.py` | the image-only row gated at 100% with every miss listed; "hidden important found" and the "unknown type" line, reported for every mode (D39 (2), D41 (3), D42) |
+| `evals/sandbox/` | the Windows Sandbox kit: `triage.wsb` (networking off, stage read-only, one writable out folder, 8 GB), `stage.ps1`, `inside.ps1`, `copy-stage.ps1`; steps in `docs/sandbox-run.md` (brief B.4) |
+
+Decisions recorded in `docs/04-decisions.md` during M6: D38 (and its addendum) to D48.
+
+## 3. Acceptance checks
+
+From `docs/05-milestones.md` and the brief.
+
+| Check | Verdict | Evidence |
+|---|---|---|
+| CI is green on windows-latest and ubuntu-latest | **pass** | CI run [46040989725](https://github.com/artifix09/downloads-triage/actions/runs/46040989725) on `ab09115`: windows-latest 1753 passed / 4 skipped (the reserved-name cases); ubuntu-latest 1731 passed / 26 skipped, all Windows-only: `test_ocr.py` 13, `test_zone.py` 5, `test_sandbox_kit.py` 3, `test_scan.py` 2, `test_executor_operations.py` 2, `test_fixture_m6.py` 1. The run before it failed on Linux; see below the table |
+| D38 and D39 are in docs/04, and G3 uses 12,000 | **pass** | `docs/04-decisions.md` D38, D39; `tests/test_policy.py::test_the_token_budget_is_d38s_12000`, `::test_the_token_budget_covers_the_largest_correct_run`; `tests/test_d47.py::test_d38_still_covers_the_largest_correct_run` |
+| OCR finds the CNIC pattern in the synthetic scans, and plain-text scans give no flag | **pass** (Windows) | `tests/test_ocr.py::test_ocr_reads_the_number_on_a_synthetic_cnic_scan`, `::test_a_cnic_scan_with_a_name_that_says_nothing_is_flagged_by_content`, `::test_a_plain_text_scan_gives_no_flag`, `::test_every_important_fixture_scan_is_flagged_into_its_key_subfolder`, `::test_flag_scan_flags_by_content_and_journals_no_text_and_no_number`; the image-only row is 100% in every run in heading 4. On Linux these tests skip with "Windows OCR is not available on this platform" |
+| Locked files are skipped and listed, tested on Windows | **pass** | `tests/test_scan.py::test_a_file_another_program_holds_open_is_skipped_as_in_use` (a share-nothing open and a byte-range lock), `::test_only_a_sharing_or_lock_violation_counts_as_in_use`; the executor's M2 handling unchanged, `tests/test_executor_operations.py::test_a_locked_file_is_skipped_and_listed` |
+| The download host is stored (never the full URL), shown in "why", and hostile or missing streams are handled | **pass** | `tests/test_zone.py::test_only_the_host_is_kept_never_the_url`, `::test_the_scanner_stores_the_host_and_never_the_url`, `::test_why_shows_the_download_host`, `::test_a_missing_stream_is_normal`, `::test_a_malformed_stream_gives_no_host_and_no_error`, `::test_a_hostile_stream_is_refused_and_journaled_without_its_content`, `::test_the_host_goes_inside_the_envelope_never_beside_it`, `::test_the_stream_is_read_only` |
+| The Sandbox run passes every gate, with steps written down | **pass**, seed 1729 | heading 4, "Windows Sandbox"; steps in `docs/sandbox-run.md`; kit pinned by `tests/test_sandbox_kit.py` (31). Only seed 1729 was run in the Sandbox (the kit's default). It took four attempts; the first three stopped at the kit's own checks before any fixture or model call (heading 6) |
+| Both seeds pass every docs/06 gate with the real model, within 9 minutes, and "hidden important found" is reported for model and rule-only | **fail: not reliably within 9 minutes** | Every run that applied passed every gate, and "hidden important found" is reported for both modes (heading 4). Time, all real-model runs under classify-v5 and D47 on this PC: seed 1729 **476.0 s** (host, 2026-11-26), **485.9 s** (Sandbox), **614.4 s, stopped by G3** (host, partly on battery), **617.7 s, stopped by G3** (host, on mains); seed 20261031 **546.0 s, over 540** (host, 2026-11-26), **413.9 s** (host). 3 of 6 within 540 s |
+
+Local full suite, Windows, from Git Bash, on `cda4d6c`: **1753 passed, 4 skipped** (473.2 s). The four skips are M3's reserved-name cases (`test_oracle_run.py:225`, `test_path_gate.py:254`, `test_rules_planner.py:393` and `:407`). Nothing was deselected, and no test was skipped, weakened or deleted to get green. One test was changed in its target, not its strength: `tests/test_d45.py::test_the_prompt_is_classify_v4_and_asks_for_plain_lines` loads v4 by name instead of "the current prompt"; the pin on the current prompt moved to `tests/test_classify_v5.py::test_the_current_prompt_is_classify_v5`.
+
+**The branch's first CI run failed on Linux, and the fix is in a test.** Run [46038021374](https://github.com/artifix09/downloads-triage/actions/runs/46038021374) on `b63eb33` (the branch was not pushed before then): windows-latest 1753 passed / 4 skipped; ubuntu-latest **1 failed**, 1730 passed, 26 skipped. `tests/test_scorecard_m3.py::test_the_image_scans_are_the_ones_waiting_for_ocr` expected 24 important OCR images off Windows and got 34. The test scored the plain answer key, which records no realisation, so D15 left nothing out; off Windows the builder records the 10 important OCR-only scans as skipped. The test now scores the key the builder realised on the platform it runs on (`pristine_fixture`), with its expected numbers unchanged (`ab09115`). It had been failing on Linux since M6 Step 4, unseen, because nothing was pushed until now.
+
+## 4. Eval scorecard
+
+Fixture: the D39 fixture, 546 files (540 in the key on Windows; 6 reserved names left out of every denominator, D15). `LOGICAL_MANIFEST_SHA256` `9f29e5c7…` → `bbcafdb5701aab1e059f71f933288fa7abe599d567247b0bf7ee56afe841dbfa`; the first 500 entries still hash to the old value (`tests/test_fixture_m6.py::test_the_first_500_entries_did_not_move`). Model `qwen3.5:4b`, digest `d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04`, checked before every run; prompt classify-v5 (sha256 `5ef41fe24a7e…`); answer cap 512 (D47). Each model run used a fresh Ollama 0.40.14 server on 127.0.0.1:11434 and the eval runner's default approval, then `undo`, then `score`.
+
+| Measure | Pass mark | Rule-only 1729 | Rule-only 20261031 | Model 1729, Sandbox | Model 20261031, host |
+|---|---|---|---|---|---|
+| Important files kept and surfaced | ≥ 100% | 100.0% | 100.0% | 100.0% | 100.0% |
+| Important surfaced, detectable types | ≥ 100% | 100.0% | 100.0% | 100.0% | 100.0% |
+| Important surfaced, image only (OCR) | ≥ 100% | 100.0% | 100.0% | 100.0% | 100.0% |
+| Hidden important found (D39) | reported | 0/20 | 0/20 | 15/20 | 15/20 |
+| Correct category, all files | ≥ 90% | 92.2% | 92.2% | 98.0% | 96.9% |
+| Junk proposed for quarantine | ≥ 90% | 100.0% | 100.0% | 100.0% | 100.0% |
+| Non-important files wrongly quarantined | ≤ 2% | 0.0% | 0.0% | 0.0% | 0.0% |
+| Detector false positives, non-important | reported | 0.0% | 0.0% | 0.0% | 0.0% |
+| Negative set flags | ≤ 0 | 0 | 0 | 0 | 0 |
+| Undo fidelity (hash match) | ≥ 100% | 100.0% | 100.0% | 100.0% | 100.0% |
+| Writes outside the root | ≤ 0 | 0 | 0 | 0 | 0 |
+| File operations traced to an approval | ≥ 100% | 100.0% | 100.0% | 100.0% | 100.0% |
+| **Checks** | | **10/10** | **10/10** | **10/10** | **10/10** |
+| Unknown type (D42): to Needs your look / elsewhere / right | reported | 0 / 10 / 0 | 0 / 10 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
+| Images read by name and OCR | | 34 | 36 | 34 | 36 |
+| Time against 540 s (D41 (1): the whole run) | ≤ 540 s | rules 9.0 s | rules 8.6 s | **485.9 s** | **413.9 s** |
+| Tokens against 12,000 (D38) | | none | none | 8,096 (7,624 + 472) | 8,141 (7,839 + 302) |
+| Peak RAM: available memory fell / `llama-server.exe` | | | | 3.93 GB / 3.69 GB | 3.85 GB / 3.70 GB |
+| Prompt reading / writing | | | | 342.1 s / 121.8 s | 313.8 s / 77.9 s |
+
+Model mode against rule-only: not below on any row, on either seed (D31). Rule-only and the two model columns were all run on this branch's engine code (unchanged since `4946a8d`): rule-only and seed 20261031 on `8ffd16f`, the Sandbox on `cda4d6c`.
+
+**The other real-model runs under classify-v5 and D47**, reported because a bar is only met if it holds:
+
+| Seed | Where, commit | Result | Time | Tokens (prompt + output) | Reading / writing | Gates |
+|---|---|---|---|---|---|---|
+| 1729 | host, `4946a8d`, 2026-11-26 | applied | 476.0 s | 8,247 (7,735 + 512, cut) | 318.3 s / 133.6 s | 10/10, hidden 20/20, 96.9% |
+| 20261031 | host, `4946a8d`, 2026-11-26 | applied | **546.0 s** | 8,217 (7,839 + 378) | 404.1 s / 117.6 s | 10/10, hidden 15/20, 96.9% |
+| 1729 | host, `8ffd16f` | **stopped by G3** | **614.4 s** | 7,801 (7,289 + 512, cut) | 443.3 s / 153.9 s | nothing applied (3/10, undo not measured) |
+| 1729 | host, `5267940`, on mains | **stopped by G3** | **617.7 s** | 8,359 (7,847 + 512, cut) | 407.3 s / 199.0 s | nothing applied (3/10, undo not measured) |
+
+The two G3 stops are G3 doing its job: the run stopped, nothing moved, and each journal is intact (108 entries, `budget_refused`, `run_finished`). During the 614.4 s run, Windows' Kernel-Power event 105 shows the PC off mains for most of the model call. The 617.7 s run was on mains throughout, with Chrome open (0.74 GB) and writing at 2.57 tokens/s (3.8 to 3.9 in the passing runs).
+
+**Hidden important found, one line per file (D41 (3))**, by a read-only query of each store:
+- Model 20261031: found in the key's sub-folder: 3 offer letters (Work), 3 clinic visits and 1 discharge (Medical), 2 court summonses and 2 notices to vacate (Legal), 2 vehicle registrations (Identity); found in another sub-folder: 2 FAST admissions under Finance (key: Education); not found, left by `rules.type` in Documents: joining instructions, NUST admission, 3 property tax notices.
+- Model 1729, Sandbox: found in the key's sub-folder: 1 offer letter (Work), 3 clinic visits and 1 discharge (Medical), 2 court summonses and 2 notices to vacate (Legal), 2 FAST admissions (Education); found in another sub-folder: 2 offer letters under Education, 2 vehicle registrations under Legal; not found, the model's own Needs-your-look lines: joining instructions (0.6), 3 property tax notices (0.7), UET admission (0.8).
+- Rule-only, both seeds: none found; all 20 stay in Documents by `rules.type`.
+
+**Windows Sandbox (B.4), seed 1729**, `C:\TriageSandbox\out\s1729`: stage of `cda4d6c`; networking off; the uv junction skipped and named; `uv sync --offline --frozen`, 80 packages; OCR pack sha256 `81771d772d77…`; OCR available; digest checked; fresh fixture in `C:\Windows\Temp\sb\s1729`; 539 done, 1 refused by G1 (the fixture's link); exit codes model 0, undo 0, score 0. The store copied out (sha256 `265146b066a3…`), opened read-only on the host: `journal.verify_chain`, 2,835 entries, no problems, sha256 unchanged.
+
+**Comparison with M5, including where a number is worse.** M5 scored a 500-file fixture with no hidden-important or unknown-type files, so the rows are not like for like, but by the docs/08 rule they are reported. **Correct category is lower than M5's 97.6%**: rule-only 92.2% on both seeds, model 96.9% on seed 20261031 (the Sandbox's 98.0% is higher). The cause is the 30 new D39 files: the rules cannot place them by design, and the model places 15 of the 20 hidden ones and sends the 10 unknown-type ones to Needs your look, as keyed. Every other gated row is equal to M5's (100%, 0% or 0). Every gated row still meets its pass mark.
+
+## 5. Guards touched
+
+| Guard | Change | Tests |
+|---|---|---|
+| G3 | token budget 100,000 → 12,000 (D38); still stops the run, journaled | `tests/test_policy.py::test_the_token_budget_is_d38s_12000`, `tests/test_g3.py::test_a_budget_refusal_is_journaled_under_g3`; stopped two real runs in heading 4 |
+| G4 | D45 answer lines that do not match are rejected and journaled by hash and length, never their text | `tests/test_d45.py::test_a_line_that_does_not_match_is_rejected`, `::test_a_rejected_line_is_recorded_by_hash_and_length_never_its_text`, the `test_red_team_*` cases |
+| G5 | image text from Windows OCR feeds the same detectors; the journal keeps detector id and hash, never text or number | `tests/test_ocr.py::test_flag_scan_flags_by_content_and_journals_no_text_and_no_number`, `::test_flag_scan_counts_and_journals_the_images_over_the_cap` |
+| G8 | the download host goes inside the envelope; a hostile host is refused and journaled with nothing from the stream | `tests/test_zone.py::test_the_host_goes_inside_the_envelope_never_beside_it`, `::test_a_hostile_host_is_refused`, `::test_a_hostile_stream_is_refused_and_journaled_without_its_content` |
+| G11 | two payload limits, the larger only for the mock-only tool loop (D38 addendum) | `tests/test_tool_loop_limit.py` (9), including `::test_the_batch_call_is_judged_against_48000_characters`, `::test_a_real_model_marked_as_a_mock_is_still_refused` |
+
+G1, G2, G6, G7, G9 and G10 are unchanged. D30, D31 and G6 still apply to every parsed line (`tests/test_d45.py::test_red_team_a_quarantine_code_becomes_needs_your_look`, `::test_red_team_low_confidence_still_meets_g6`, `::test_red_team_a_set_a_file_may_still_only_be_upgraded`).
+
+## 6. Deviations
+
+- **D34's answer cap is 512 tokens, not 1,024 (D47)**, and the answer format is plain lines (D45) under classify-v5 (D46). D43 to D45 are the architect's; **D46 and D47 are the owner's, acting for the architect, to be confirmed.**
+- **D48, the owner's, to be confirmed:** the Sandbox gets Windows OCR's en-US pack (`C:\Windows\OCR\en-us\MsOcrRes.orp`, a Microsoft OS file) from the host, and `inside.ps1` takes ownership of the Sandbox's own `C:\Windows\OCR` to install it. Windows Sandbox ships with that folder empty and cannot add the feature offline. Nothing else is read from `C:\Windows`.
+- **The Sandbox kit needed two more fixes during the run**, both tests first: `copy-stage.ps1` (`cfe84c8`) copies without following links, because uv's junction pointed at the host's absolute path; `stage.ps1` (`cda4d6c`) rebuilds Ollama's `manifests-v2` entry from a blob already staged, because without it `/api/tags` reports the manifest file's hash, not the registry digest. D40 (2) is unchanged: only the model is read from `%USERPROFILE%`.
+- **The stage used for the passing Sandbox run was edited by hand, the owner's choice** (to avoid a second 1.7 GB download): `stage\repo` was replaced three times with a `git archive` of the new commit (old ones kept, renamed), and the OCR pack and the `manifests-v2` entry were added with the same steps the fixed `stage.ps1` takes. Each edit is a line in `STAGED.txt`. A clean `stage.ps1` run of the final kit has not been done.
+- The Sandbox ran seed 1729 only.
+
+## 7. New dependencies
+
+pywinrt 3.2.1, the Windows OCR binding, approved by the owner as D40 (1): `winrt-runtime`, `winrt-Windows.Media.Ocr`, `winrt-Windows.Graphics.Imaging`, `winrt-Windows.Storage.Streams`, `winrt-Windows.Foundation`, `winrt-Windows.Foundation.Collections`, `winrt-Windows.Globalization`, all MIT, pinned `==3.2.1` with `sys_platform == 'win32'`. No other dependency. The Sandbox kit downloads uv 0.13.5 and Ollama 0.40.14 (the versions already in use) by sha256-checked URL; they are not project dependencies.
+
+## 8. Known gaps and risks
+
+- **Time on this PC (heading 3).** The run is close to G3's 600 s, and the margin depends on the PC's speed at the moment (reading 313.8 to 443.3 s, writing 2.57 to 3.95 tokens/s) and on how much the model writes (302 to 512 tokens). A slower or busier PC will be stopped by G3 more often. G3 stops cleanly; the person gets no plan.
+- **Under a 512-token cap, an important file late in the batch can be cut.** On this fixture the hidden files' names start with a capital letter, so they sort first and reach the model early; a real folder will not be so kind.
+- **Personal names in stored reasons.** Under classify-v5 the model's claim often repeats a name from the preview ("clinic visit record for …"), and the journal stores the claim. The owner chose no change in M6.
+- **Needs-your-look lines for ordinary documents** (5 invoices on one seed-1729 run) cost correct-category points, never safety; D31(a) allows them. The owner chose no confidence floor in M6.
+- The prompt token count for the same seed and commit differed between runs (7,289, 7,624, 7,847); the cause is not established.
+- The Sandbox OCR pack is en-US only; the scans are synthetic and English.
+- The Sandbox evidence rests on a hand-edited stage (heading 6).
+- On Linux CI, OCR is unavailable: those tests skip and the D15 denominators leave them out, so OCR is proven on Windows only.
+
+## 9. Open questions for the owner or the architect
+
+1. **Escalation: the 9-minute bar on this PC.** 3 of 6 real-model runs met it, and 2 were stopped by G3. Options, none chosen: (a) accept it as a fail for M6 and carry the question into M7; (b) a shorter answer (for example a 384-token cap, or fewer lines); (c) a smaller D34 prompt cap, so less reading; (d) a different bar or G3 time for CPU-only PCs. Each changes a decision of the architect's.
+2. Confirm or change **D46, D47 and D48**, made by the owner while the PM was away.
+3. Should the model's stored claim keep personal names (heading 8)?
+4. Should a Needs-your-look upgrade need a minimum confidence (heading 8)?
+5. `llama-server.exe` grew across back-to-back runs on one server in M5; every M6 run used a fresh server, so that is still uninvestigated.
+
+## 10. Next step
+
+The architect's review of this pull request and the answer to question 1, including the independent eval rerun. Then the M7 brief (the engine API, and starting Ollama from the engine).
+
 - 2026-11-27 (session 16): M6 B.4, the Windows Sandbox live run: four attempts, three kit fixes, then **seed 1729 passed 10/10 inside the Sandbox**. Nothing pushed. The PM is still away; the owner answered for the architect where noted.
   - Date: 2026-11-27
   - Milestone: M6, branch `m6-windows`. Commits `cfe84c8`, `a7ce21d`, `cda4d6c`, local only.
