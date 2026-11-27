@@ -350,8 +350,22 @@ def test_no_engine_or_tool_module_shells_out():
 def test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop():
     """`run` is allowlisted for engine/api/server.py, so the entry has to be
     precise: one call, on a `uvicorn.Server(...)` object, with the bound
-    socket and nothing else."""
+    socket and nothing else. Since M8 (D62) the server object is held in a
+    name, for the stdin watcher; that name must be assigned exactly once in
+    the module, and only from `uvicorn.Server(...)`."""
     tree = ast.parse((REPO / "engine" / "api" / "server.py").read_text(encoding="utf-8"))
+
+    def is_uvicorn_server(node):
+        return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "Server"
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "uvicorn")
+
+    assigned = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    assigned.setdefault(target.id, []).append(node.value)
 
     found = []
     for node in ast.walk(tree):
@@ -360,10 +374,12 @@ def test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop():
         function = node.func
         if isinstance(function, ast.Attribute) and function.attr == "run":
             owner = function.value
-            ok = (isinstance(owner, ast.Call) and isinstance(owner.func, ast.Attribute)
-                  and owner.func.attr == "Server"
-                  and isinstance(owner.func.value, ast.Name) and owner.func.value.id == "uvicorn"
-                  and [k.arg for k in node.keywords] == ["sockets"] and not node.args)
+            if isinstance(owner, ast.Name):
+                values = assigned.get(owner.id, [])
+                owner_ok = len(values) == 1 and is_uvicorn_server(values[0])
+            else:
+                owner_ok = is_uvicorn_server(owner)
+            ok = owner_ok and [k.arg for k in node.keywords] == ["sockets"] and not node.args
             found.append(ok)
         elif isinstance(function, ast.Name) and function.id == "run":
             found.append(False)

@@ -18,6 +18,7 @@ import argparse
 import atexit
 import logging
 import sys
+import threading
 from pathlib import Path
 
 from engine import ollama_process, safe_root
@@ -48,12 +49,34 @@ def downloads_folder():
     return Path.home() / "Downloads"
 
 
+def watch_stdin(server, stream=None):
+    """Wait for standard input to close, then ask the server to stop. What
+    comes down the pipe is never looked at: only its end means anything."""
+    stream = stream if stream is not None else sys.stdin.buffer
+
+    def wait():
+        try:
+            while stream.read(4096):
+                pass
+        except (OSError, ValueError):
+            pass
+        server.should_exit = True
+
+    thread = threading.Thread(target=wait, name="watch-stdin", daemon=True)
+    thread.start()
+    return thread
+
+
 def parse(argv):
     parser = argparse.ArgumentParser(prog="engine.api.server")
     parser.add_argument("--dev-root", help="a temporary fixture root, for development only")
     # Required (D58): the engine never chooses its data folder, so no engine
     # module names a real location (tests/test_store.py). The app passes it.
     parser.add_argument("--data", required=True, help="the data folder")
+    # D62: the app holds a pipe on standard input; when it closes (the app
+    # exited or crashed), the engine shuts down through its normal exit path.
+    parser.add_argument("--watch-stdin", action="store_true",
+                        help="exit when standard input closes")
     return parser.parse_args(argv)
 
 
@@ -84,12 +107,17 @@ def main(argv=None):
     config = uvicorn.Config(
         app, log_level="warning", access_log=False, server_header=False,
         date_header=False, proxy_headers=False, ws="none", http="h11", lifespan="off",
+        # An open event stream must not hold a shutdown up (D62).
+        timeout_graceful_shutdown=3,
     )
+    server = uvicorn.Server(config)
+    if args.watch_stdin:
+        watch_stdin(server)
     print(f"ready {port} {token}", flush=True)
     del token
     # uvicorn's own serving loop over the socket bound above; not a shell.
     try:
-        uvicorn.Server(config).run(sockets=[sock])
+        server.run(sockets=[sock])
     finally:
         ollama_process.release_all()
     return 0

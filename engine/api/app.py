@@ -26,6 +26,7 @@ from starlette.routing import Route
 from engine import graph, journal, memory, paths, store, why
 from engine.api import runs
 from executor import recovery
+from executor import undo as undo_module
 from engine.api.security import Door
 
 MODES = ("local", "small", "rules")
@@ -121,6 +122,26 @@ def _plan_for_why(conn, run_id):
     return (approved or shown or [None])[-1]
 
 
+def _outcomes(conn, run_id):
+    """file id -> kept, moved or undone, from the executor's own entries.
+
+    A file is moved when one of this run's apply operations finished on it
+    (the executor's own list, `undo.APPLY_EVENTS`), and undone when undo has
+    reverted that entry (`undo.undone_entry_nos`). Anything else in the plan
+    was not moved.
+    """
+    undone = undo_module.undone_entry_nos(conn, run_id)
+    outcome = {}
+    for entry in journal.entries(conn, run_id):
+        if entry["actor"] != "executor" or not entry["input"]:
+            continue
+        if entry["event"] == "kept":
+            outcome[entry["input"]] = "kept"
+        elif entry["event"] in undo_module.APPLY_EVENTS:
+            outcome[entry["input"]] = "undone" if entry["entry_no"] in undone else "moved"
+    return outcome
+
+
 def _resume_point(header, run_id):
     """The entry number a `Last-Event-ID` of "<run>:<entry>" resumes after;
     0 for another run or anything malformed."""
@@ -166,6 +187,28 @@ def create_app(context, *, token, port, origins=()):
         run_id = manager.start(mode)
         return JSONResponse({"run_id": run_id, "mode": mode}, status_code=202)
 
+    def shown_lines(conn, run_id, plan_id):
+        names = store.names_by_scan_id(conn, run_id)
+        flags = {}
+        for row in store.scan_flags(conn, run_id):
+            flags.setdefault(row["scan_id"], []).append(row["detector_id"])
+        return [
+            {
+                "line_no": row["line_no"],
+                "file_id": row["file_id"],
+                # G8: a file name is data, never an instruction.
+                "untrusted_name": names.get(row["file_id"]),
+                "action": row["action"],
+                "category": row["category"],
+                "target": row["target_relpath"],
+                "confidence": row["confidence"],
+                "rule_id": row["rule_id"],
+                "reason": row["reason"],
+                "detectors": sorted(set(flags.get(row["file_id"], []))),
+            }
+            for row in store.plan_lines(conn, plan_id)
+        ]
+
     async def plan(request):
         waiting = manager.waiting()
         if waiting is None or waiting[1].get("waiting_for") not in (
@@ -174,26 +217,7 @@ def create_app(context, *, token, port, origins=()):
         run_id, shown = waiting
         conn = connect()
         try:
-            names = store.names_by_scan_id(conn, run_id)
-            flags = {}
-            for row in store.scan_flags(conn, run_id):
-                flags.setdefault(row["scan_id"], []).append(row["detector_id"])
-            lines = [
-                {
-                    "line_no": row["line_no"],
-                    "file_id": row["file_id"],
-                    # G8: a file name is data, never an instruction.
-                    "untrusted_name": names.get(row["file_id"]),
-                    "action": row["action"],
-                    "category": row["category"],
-                    "target": row["target_relpath"],
-                    "confidence": row["confidence"],
-                    "rule_id": row["rule_id"],
-                    "reason": row["reason"],
-                    "detectors": sorted(set(flags.get(row["file_id"], []))),
-                }
-                for row in store.plan_lines(conn, shown["plan_id"])
-            ]
+            lines = shown_lines(conn, run_id, shown["plan_id"])
         finally:
             conn.close()
         return JSONResponse({
@@ -302,6 +326,32 @@ def create_app(context, *, token, port, origins=()):
             run["recovery"] = "finish or undo" if run["run_id"] in needing else None
         return JSONResponse({"runs": listed, "current": manager.snapshot()})
 
+    async def run_lines(request):
+        """D64: a past run's lines, and what became of each (read-only)."""
+        run_id = request.path_params["run_id"]
+        conn = connect()
+        try:
+            if not run_on_this_root(conn, run_id):
+                return _error(404, "no such run on this folder")
+            run = dict(store.get_run(conn, run_id))
+            plan_id = _plan_for_why(conn, run_id)
+            lines = [] if plan_id is None else shown_lines(conn, run_id, plan_id)
+            outcome = _outcomes(conn, run_id)
+            recovering = run_id in interrupted(conn)
+        finally:
+            conn.close()
+        for line in lines:
+            line["outcome"] = outcome.get(line["file_id"], "not moved")
+        return JSONResponse({
+            "run_id": run_id,
+            "started_at": run["started_at"],
+            "finished_at": run["finished_at"],
+            "status": run["status"],
+            "recovery": "finish or undo" if recovering else None,
+            "plan_id": plan_id,
+            "lines": lines,
+        })
+
     async def explain(request):
         run_id = request.path_params["run_id"]
         line_no = request.path_params["line_no"]
@@ -395,6 +445,7 @@ def create_app(context, *, token, port, origins=()):
         Route("/undo", _guarded(undo), methods=["POST"]),
         Route("/history", _guarded(history), methods=["GET"]),
         Route("/recover", _guarded(recover), methods=["POST"]),
+        Route("/history/{run_id}", _guarded(run_lines), methods=["GET"]),
         Route("/history/{run_id}/why/{line_no:int}", _guarded(explain), methods=["GET"]),
         Route("/settings", _guarded(settings), methods=["GET", "PUT"]),
         Route("/events", _guarded(events), methods=["GET"]),
