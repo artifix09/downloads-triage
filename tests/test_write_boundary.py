@@ -95,6 +95,11 @@ ALLOWED = {
     # pass for the word. The server's only write is rows in the plan store,
     # which is SQL and not a file primitive, so it needs no entry at all.
     "tools/server.py": frozenset({"run"}),
+    # The engine API's launcher (M7, D49). `run` is uvicorn's own serving loop
+    # over the loopback socket the launcher bound, `uvicorn.Server(config).run(
+    # sockets=[sock])`, never a subprocess. Kept precise by
+    # `test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop`.
+    "engine/api/server.py": frozenset({"run"}),
 }
 
 # The executor is the only writer in the product, so every write primitive is
@@ -261,6 +266,8 @@ def test_the_allowlist_is_the_whole_story():
         "evals/evidence.py",
         "engine/store.py",
         "tools/server.py",
+        # M7 (D49): uvicorn's serving loop only, pinned by the test at the end.
+        "engine/api/server.py",
     }
 
 
@@ -325,3 +332,27 @@ def test_no_engine_or_tool_module_shells_out():
                 offenders.append(f"{_relative(path)}:{node.lineno}")
 
     assert offenders == []
+
+
+def test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop():
+    """`run` is allowlisted for engine/api/server.py, so the entry has to be
+    precise: one call, on a `uvicorn.Server(...)` object, with the bound
+    socket and nothing else."""
+    tree = ast.parse((REPO / "engine" / "api" / "server.py").read_text(encoding="utf-8"))
+
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        if isinstance(function, ast.Attribute) and function.attr == "run":
+            owner = function.value
+            ok = (isinstance(owner, ast.Call) and isinstance(owner.func, ast.Attribute)
+                  and owner.func.attr == "Server"
+                  and isinstance(owner.func.value, ast.Name) and owner.func.value.id == "uvicorn"
+                  and [k.arg for k in node.keywords] == ["sockets"] and not node.args)
+            found.append(ok)
+        elif isinstance(function, ast.Name) and function.id == "run":
+            found.append(False)
+
+    assert found == [True], found

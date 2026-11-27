@@ -335,6 +335,16 @@ def get_run(conn, run_id):
     return _one(conn, "SELECT * FROM runs WHERE run_id = ?", (run_id,))
 
 
+def list_runs(conn, root):
+    """Every run on this root, newest first (M7, GET /history)."""
+    return _many(
+        conn,
+        "SELECT run_id, started_at, finished_at, status FROM runs WHERE root = ?"
+        " ORDER BY started_at DESC, run_id DESC",
+        (str(root),),
+    )
+
+
 def set_run_status(conn, run_id, status, finished_at=None):
     conn.execute(
         "UPDATE runs SET status = ?, finished_at = ? WHERE run_id = ?",
