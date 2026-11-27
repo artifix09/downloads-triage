@@ -11,6 +11,12 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-27 (session 16, end): M7 not started; a draft brief written instead, at the owner's choice.
+  - Date: 2026-11-27
+  - Milestone: M7, branch `m7-engine-api`, cut from `m6-windows` because #8 is not merged. Local only.
+  - Done: `docs/briefs/M7-brief-draft.md`, a proposed brief for the owner acting for the architect: D49 to D54 proposed (the HTTP server, loopback and the per-launch token, the root fixed at launch, the event stream as the journal, one run at a time, the engine starting Ollama), the endpoints, Stop mid-run, tests first and acceptance checks. Checked: starlette 1.10.0, uvicorn 0.54.0 and sse-starlette 3.6.0 are already locked as dependencies of mcp 2.3.0, all BSD-3-Clause. No M7 code.
+  - Next step: the owner's answers to the draft's five open questions; then Part A is recorded and the tests are written.
+  - Open questions: the draft's five, at its end.
 - 2026-11-27 (session 16, continued): M6 pushed for the first time and pull request #8 opened, not merged. The owner chose to report the 9-minute check as a fail and escalate it, with no design change.
   - Date: 2026-11-27
   - Milestone: M6, branch `m6-windows`, pull request #8.
