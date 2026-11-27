@@ -111,3 +111,7 @@ select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid 
 fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px 12px; }
 .choice label { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
 .choice .note { margin: 0 0 6px 28px; font-size: 0.9rem; }
+
+.group-toggle { border: none; background: none; padding: 4px 0; font: inherit; font-weight: 600;
+                color: var(--fg); }
+.group h3 { margin: 16px 0 6px; }

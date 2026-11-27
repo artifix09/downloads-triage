@@ -93,6 +93,13 @@ export const t = {
     undo: "Undo everything",
     undoing: "Putting files back…",
     undone: "Everything is back where it was.",
+    undoPartial: "Undo finished.",
+    putBack: (n: number) => `${n} file${n === 1 ? "" : "s"} put back`,
+    leftAlone: (n: number) =>
+      `${n} file${n === 1 ? " was" : "s were"} moved again since, so ${n === 1 ? "it was" : "they were"} left where ${n === 1 ? "it is" : "they are"}.`,
+    foldersLeft: (n: number) =>
+      `${n} empty folder${n === 1 ? "" : "s"} the tidy-up made ${n === 1 ? "is" : "are"} left in place; the app never deletes anything.`,
+    recovered: "The interrupted tidy-up is settled.",
     cancelled: "Nothing was moved.",
     stopped: "Stopped.",
     stoppedMoved: "Files moved before you pressed Stop stay moved. You can undo them.",

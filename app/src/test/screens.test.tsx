@@ -295,3 +295,72 @@ test("the smaller model is shown, not offered, with the reason (D59)", async () 
   expect(small.disabled).toBe(true);
   expect(screen.getByText(/has not passed the app's checks/)).toBeTruthy();
 });
+
+// Done, after an Undo: the engine's undo task has no graph status, only its
+// summary (engine/api/runs.py: restored, left_alone, folders_left).
+
+test("after Undo, Done says everything is back, and that empty folders stay", async () => {
+  show(<Done current={current({ task: "undo", state: "finished", waiting_for: null, status: null,
+                                undo: { restored: 539, left_alone: 0, folders_left: 8 } })}
+             refresh={vi.fn()} onHome={vi.fn()} />,
+       fakeBridge({ runLines: vi.fn(async () => runLines({ status: "undone" })) }));
+  expect(await screen.findByText("Everything is back where it was.")).toBeTruthy();
+  expect(screen.getByText("539 files put back")).toBeTruthy();
+  expect(screen.getByText(/8 empty folders the tidy-up made are left in place/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Undo everything" })).toBeNull();
+});
+
+test("after an Undo that had to leave files alone, Done says so", async () => {
+  show(<Done current={current({ task: "undo", state: "finished", waiting_for: null, status: null,
+                                undo: { restored: 5, left_alone: 2, folders_left: 0 } })}
+             refresh={vi.fn()} onHome={vi.fn()} />, fakeBridge());
+  expect(await screen.findByText("5 files put back")).toBeTruthy();
+  expect(screen.getByText(/2 files were moved again since, so they were left where they are/))
+    .toBeTruthy();
+  expect(screen.queryByText("Everything is back where it was.")).toBeNull();
+});
+
+// A big plan opens folded (a real Downloads folder has hundreds of files):
+// each category is a heading with its count; "Needs your look" and
+// "Quarantine" start open, and any heading opens with a click.
+
+function bigPlan() {
+  const lines = [];
+  let n = 0;
+  for (const [category, count, action] of [
+    ["Documents", 30, "move"], ["Important", 5, "move"], ["Needs your look", 2, "move"],
+    ["Quarantine", 3, "quarantine"],
+  ] as const) {
+    for (let i = 0; i < count; i++) {
+      n += 1;
+      lines.push(line({ line_no: n, file_id: `run-1-${n}`, untrusted_name: `${category}-${i}.txt`,
+                        category, action }));
+    }
+  }
+  return plan({ lines });
+}
+
+test("a big plan opens folded, with the two categories that need a look open", async () => {
+  show(<PlanReview current={current()} refresh={vi.fn()} />,
+       fakeBridge({ plan: vi.fn(async () => bigPlan()) }));
+  await screen.findByText("Your plan");
+  expect(screen.queryByText("Documents-0.txt")).toBeNull();
+  expect(screen.queryByText("Important-0.txt")).toBeNull();
+  expect(screen.getByText("Needs your look-0.txt")).toBeTruthy();
+  expect(screen.getByText("Quarantine-0.txt")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Documents \(30\)/ }));
+  expect(screen.getByText("Documents-29.txt")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Documents \(30\)/ }));
+  expect(screen.queryByText("Documents-0.txt")).toBeNull();
+});
+
+test("folding hides lines, never a pending change or the approve button", async () => {
+  const bridge = fakeBridge({ plan: vi.fn(async () => bigPlan()) });
+  show(<PlanReview current={current()} refresh={vi.fn()} />, bridge);
+  fireEvent.click(await screen.findByRole("button", { name: /Important \(5\)/ }));
+  const row = screen.getByText("Important-0.txt").closest("li")!;
+  fireEvent.change(within(row).getByLabelText("Change"), { target: { value: "keep" } });
+  fireEvent.click(screen.getByRole("button", { name: /Important \(5\)/ }));
+  expect(screen.getByRole("button", { name: /Use my 1 change/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Approve and tidy" })).toBeTruthy();
+});

@@ -43,12 +43,21 @@ export function Done({ current, refresh, onHome }: {
   // Undo is offered only for a run that moved something on purpose: an
   // applied run, a run stopped part way, or the undo offer after a halt.
   const offerUndo = current.waiting_for === "undo_offer" ||
-    (current.state === "finished" && moved.length > 0 &&
+    (current.state === "finished" && current.task !== "undo" && moved.length > 0 &&
      (current.status === "applied" || current.status === "stopped"));
+
+  // An Undo or a recovery is its own task: it has no graph status, only the
+  // executor's summary (engine/api/runs.py).
+  const undo = current.task === "undo" && current.state === "finished" ? current.undo : null;
+  const count = (key: string) => Number((undo ?? {})[key] ?? 0);
 
   let headline: string;
   let detail: string | null = null;
-  if (current.state === "failed") {
+  if (undo) {
+    headline = count("left_alone") === 0 ? t.done.undone : t.done.undoPartial;
+  } else if (current.task === "recover" && current.state === "finished") {
+    headline = t.done.recovered;
+  } else if (current.state === "failed") {
     headline = t.done.failed;
     detail = current.error;
   } else if (current.waiting_for === "undo_offer" && current.status === "halted") {
@@ -68,7 +77,15 @@ export function Done({ current, refresh, onHome }: {
     <section className="done">
       <h2>{headline}</h2>
       {detail && <p><SafeText text={detail} /></p>}
-      {lines && current.status !== "cancelled" && current.status !== "undone" && (
+      {undo && (
+        <ul className="counts">
+          <li>{t.done.putBack(count("restored"))}</li>
+          {count("left_alone") > 0 && <li>{t.done.leftAlone(count("left_alone"))}</li>}
+          {count("folders_left") > 0 && <li>{t.done.foldersLeft(count("folders_left"))}</li>}
+        </ul>
+      )}
+      {!undo && current.task !== "recover" && lines && current.status !== "cancelled" &&
+        current.status !== "undone" && (
         <ul className="counts">
           {filed > 0 && <li>{t.done.moved(filed)}</li>}
           {quarantined > 0 && <li>{t.done.quarantined(quarantined)}</li>}

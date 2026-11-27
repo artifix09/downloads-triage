@@ -7,6 +7,11 @@ import type { Current, Edit, Plan, PlanLine } from "../types";
 
 const GROUP_ORDER = [...CATEGORIES, "Quarantine"];
 
+// A plan longer than this opens folded, with only the categories that most
+// need the person's eye open; a short plan opens whole.
+const FOLD_OVER = 30;
+const OPEN_WHEN_FOLDED = new Set(["Needs your look", "Quarantine"]);
+
 function claimLabel(line: PlanLine): string | null {
   if (line.rule_id === "person.edit") return null;
   return line.rule_id?.startsWith("rules.") ? t.plan.ruleSays : t.plan.agentSays;
@@ -102,6 +107,7 @@ export function PlanReview({ current, refresh }: { current: Current; refresh: ()
   const bridge = useBridge();
   const [plan, setPlan] = useState<Plan | null>(null);
   const [pending, setPending] = useState<Record<number, Pending>>({});
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -126,6 +132,9 @@ export function PlanReview({ current, refresh }: { current: Current; refresh: ()
   if (!plan) {
     return <section className="plan">{error ? <p className="error">{error}</p> : t.busy}</section>;
   }
+
+  const folded = plan.lines.length > FOLD_OVER;
+  const isOpen = (category: string) => open[category] ?? (!folded || OPEN_WHEN_FOLDED.has(category));
 
   const roundsLeft = MAX_EDIT_ROUNDS - current.edit_rounds;
   const editable = roundsLeft > 0 && plan.waiting_for === "approval";
@@ -160,8 +169,14 @@ export function PlanReview({ current, refresh }: { current: Current; refresh: ()
       {!editable && plan.waiting_for === "approval" && <p className="note">{t.plan.noMoreRounds}</p>}
       {groups.map(([category, lines]) => (
         <div key={category} className="group">
-          <h3>{category} ({lines.length})</h3>
-          <ul>
+          <h3>
+            <button className="group-toggle" aria-expanded={isOpen(category)}
+                    onClick={() => setOpen((all) => ({ ...all, [category]: !isOpen(category) }))}>
+              <span aria-hidden="true">{isOpen(category) ? "▾" : "▸"}</span>{" "}
+              {category} ({lines.length})
+            </button>
+          </h3>
+          {isOpen(category) && <ul>
             {lines.map((line) => (
               <LineRow key={line.line_no} line={line} editable={editable}
                        pending={pending[line.line_no]}
@@ -172,7 +187,7 @@ export function PlanReview({ current, refresh }: { current: Current; refresh: ()
                          return next;
                        })} />
             ))}
-          </ul>
+          </ul>}
         </div>
       ))}
       <div className="actions sticky">

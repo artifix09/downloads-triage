@@ -15,10 +15,11 @@
       {
         "label": "main",
         "title": "Downloads Triage",
-        "width": 980,
-        "height": 760,
-        "minWidth": 640,
-        "minHeight": 480
+        "width": 900,
+        "height": 640,
+        "minWidth": 600,
+        "minHeight": 440,
+        "center": true
       }
     ],
     "security": {
