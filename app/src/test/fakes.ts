@@ -28,7 +28,8 @@ export function plan(over: Partial<Plan> = {}): Plan {
     lines: [
       line(),
       line({ line_no: 2, file_id: "run-1-2", untrusted_name: "cnic_scan.jpg", category: "Important",
-             target: "Important/Identity/cnic_scan.jpg", detectors: ["cnic"], rule_id: "rules.important" }),
+             target: "Important/Identity/cnic_scan.jpg", detectors: ["identity.cnic"],
+             rule_id: "rules.important.flagged", reason: "identity.cnic flagged it as Identity (G5)" }),
       line({ line_no: 3, file_id: "run-1-3", untrusted_name: "blank.txt", action: "quarantine",
              category: "Quarantine", target: "_Quarantine/blank.txt", rule_id: "rules.junk.empty",
              reason: "empty file" }),

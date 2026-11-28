@@ -22,6 +22,41 @@ export const IMPORTANT_SUBFOLDERS = [
 
 export const MAX_EDIT_ROUNDS = 3;
 
+// D67: what each detector looks for, in plain words. The keys are the
+// engine's detector ids (engine/detectors); tests/test_app_plain_words.py
+// fails if the two lists differ.
+export const DETECTOR_WORDS: Record<string, string> = {
+  "identity.passport": "a passport",
+  "identity.cnic": "an ID card (CNIC)",
+  "finance.fbr": "a tax document",
+  "finance.account": "bank account details",
+  "education.fee_challan": "a fee challan",
+  "education.degree": "a degree or transcript",
+  "legal.tenancy": "a tenancy agreement",
+  "work.employment": "an employment document",
+  "medical.report": "a medical report",
+};
+
+// D67: every rule id the engine writes on a plan line, each with its own
+// plain sentence in plain.ts. Checked against the engine by the same test.
+export const PLAIN_RULE_IDS = [
+  "rules.shape.link",
+  "rules.shape.reserved-name",
+  "rules.shape.unfilable",
+  "rules.important.flagged",
+  "rules.important.incomplete",
+  "rules.junk.empty",
+  "rules.junk.partial",
+  "rules.junk.temp",
+  "rules.duplicate.spare-copy",
+  "rules.type-conflict",
+  "rules.type",
+  "rules.unknown",
+  "model.classify",
+  "model.omitted",
+  "person.edit",
+] as const;
+
 export const t = {
   appName: "Downloads Triage",
   starting: "Starting…",
@@ -77,6 +112,40 @@ export const t = {
     nameMark: "File name",
     destination: "Goes to",
     stays: "Stays where it is",
+  },
+  plain: {
+    looksLike: (what: string, where: string) => `Looks like ${what}, so it goes to ${where}.`,
+    incomplete: (what: string) => `Looks like ${what}, but the download may not have finished.`,
+    and: " and ",
+    somethingImportant: "something important",
+    forYou: "Left for you to look at.",
+    toQuarantine: "It goes to Quarantine, where you can get it back.",
+    empty: "The file is empty.",
+    partial: "A download that never finished.",
+    temp: "A temporary file.",
+    spareCopy: "An exact copy of another file, which stays.",
+    typeConflict: "Its name says one kind of file, but its contents say another.",
+    byType: (category: string) => `Sorted into ${category} by its kind of file.`,
+    byTypeNoCategory: "Sorted by its kind of file.",
+    unknownType: "The app does not know this kind of file, so it goes to Other.",
+    link: "This is a link to somewhere else, so the app will not file it.",
+    reservedName: "Windows does not allow this name inside a folder.",
+    unfilable: "The app cannot file this one safely.",
+    agentSorted: (category: string) => `The agent sorted this into ${category}.`,
+    agentUnsure: "The agent was not sure about this one.",
+    agentOmitted: "The agent did not decide on this one.",
+    personEdit: "You chose this.",
+    savedRule: (category: string) => `One of your saved rules sends this to ${category}.`,
+    goesTo: (category: string) => `Goes to ${category}.`,
+    goesElsewhere: "Goes to the folder shown.",
+    stays: "Stays where it is.",
+    details: "Details",
+    outcome: {
+      kept: "It was left where it was.",
+      moved: "It was moved.",
+      undone: "It was moved, then put back.",
+      "not moved": "It was not moved.",
+    } as Record<string, string>,
   },
   g7: {
     title: "This is a big change",

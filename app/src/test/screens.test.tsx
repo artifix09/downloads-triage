@@ -96,13 +96,29 @@ test("the plan is grouped by category, with every name inert", async () => {
 });
 
 test("the agent's reason is labelled as its claim, and a flag is shown", async () => {
-  const model = plan({ lines: [line({ rule_id: "model.batch", reason: "looks like notes" }),
+  const model = plan({ lines: [line({ rule_id: "model.classify", reason: "looks like notes" }),
                                ...plan().lines.slice(1)] });
   show(<PlanReview current={current()} refresh={vi.fn()} />,
        fakeBridge({ plan: vi.fn(async () => model) }));
   await screen.findByText("Your plan");
+  expect(screen.getByText("The agent sorted this into Documents.")).toBeTruthy();
   expect(screen.getByText("The agent says:")).toBeTruthy();
+  // The agent's own words stay in view, labelled, not folded away.
+  expect(screen.getByText("looks like notes").closest("details")).toBeNull();
   expect(screen.getByText("Looks important")).toBeTruthy();
+});
+
+test("a rule's reason is in plain words, with the rule's record folded under Details (D67)", async () => {
+  show(<PlanReview current={current()} refresh={vi.fn()} />, fakeBridge());
+  await screen.findByText("Your plan");
+  expect(screen.getByText("Sorted into Documents by its kind of file.")).toBeTruthy();
+  expect(screen.getByText("Looks like an ID card (CNIC), so it goes to Important/Identity.")).toBeTruthy();
+  expect(screen.getByText(/The file is empty\. It goes to Quarantine/)).toBeTruthy();
+  const record = screen.getByText(/identity\.cnic flagged it as Identity/).closest("details")!;
+  expect(record).not.toBeNull();
+  expect(record.open).toBe(false);
+  expect(within(record).getByText("Details")).toBeTruthy();
+  expect(record.textContent).toContain("rules.important.flagged");
 });
 
 test("approve sends the plan id and digest that were shown", async () => {
@@ -244,7 +260,13 @@ test("History lists runs, explains a line, and undoes chosen lines", async () =>
   const row = (await screen.findByText("notes.txt")).closest("li")!;
   fireEvent.click(within(row).getByRole("button", { name: "Why?" }));
   await waitFor(() => expect(bridge.why).toHaveBeenCalledWith("run-1", 1));
-  expect(await screen.findByText(/rule rules.type/)).toBeTruthy();
+  // D67: plain words first; the engine's full record folded under Details.
+  expect(await within(row).findByText("Sorted into Documents by its kind of file. It was moved."))
+    .toBeTruthy();
+  const record = (await screen.findByText(/rule rules.type/)).closest("details")!;
+  expect(record).not.toBeNull();
+  expect(record.open).toBe(false);
+  expect(within(record).getByText("Details")).toBeTruthy();
   fireEvent.click(within(row).getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "Undo 1 chosen file" }));
   await waitFor(() => expect(bridge.undo).toHaveBeenCalledWith("run-1", ["run-1-1"]));

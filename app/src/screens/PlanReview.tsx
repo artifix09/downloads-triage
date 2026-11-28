@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { errorText } from "../bridge";
 import { useBridge } from "../context";
 import { SafeName, SafeText } from "../names";
+import { plainReason } from "../plain";
 import { CATEGORIES, IMPORTANT_SUBFOLDERS, MAX_EDIT_ROUNDS, t } from "../strings";
 import type { Current, Edit, Plan, PlanLine } from "../types";
 
@@ -51,12 +52,21 @@ function LineRow({ line, editable, pending, onChange }: {
             <>{t.plan.destination} <SafeName name={line.target} /></>
           )}
         </span>
+        <span className="plain">{plainReason(line)}</span>
         {line.confidence != null && label === t.plan.agentSays && (
           <span className="confidence">{t.plan.confidence(line.confidence)}</span>
         )}
-        {line.reason && label && (
+        {line.reason && label === t.plan.agentSays && (
           <span className="claim"><span className="claim-label">{label}</span>{" "}
             <SafeText text={line.reason} /></span>
+        )}
+        {line.reason && label === t.plan.ruleSays && (
+          // D67: the rule's own record, for whoever wants it, folded.
+          <details className="record">
+            <summary>{t.plain.details}</summary>
+            <span className="claim-label">{label}</span>{" "}
+            <SafeText text={line.rule_id ?? ""} />{": "}<SafeText text={line.reason} />
+          </details>
         )}
       </div>
       {editable && (

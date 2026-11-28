@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { errorText } from "../bridge";
 import { useBridge } from "../context";
 import { SafeName, SafeText } from "../names";
+import { plainOutcome, plainReason } from "../plain";
 import { t } from "../strings";
 import type { RunLine, RunLines, RunRow } from "../types";
 
@@ -17,7 +18,7 @@ function Line({ run, line, chosen, choose }: {
   choose: (on: boolean) => void;
 }) {
   const bridge = useBridge();
-  const [why, setWhy] = useState<string | null>(null);
+  const [why, setWhy] = useState<{ record: string; failed: boolean } | null>(null);
   return (
     <li className="line">
       <div className="line-main">
@@ -32,15 +33,24 @@ function Line({ run, line, chosen, choose }: {
         <button className="link" onClick={async () => {
           if (why !== null) return setWhy(null);
           try {
-            setWhy((await bridge.why(run, line.line_no)).why);
+            setWhy({ record: (await bridge.why(run, line.line_no)).why, failed: false });
           } catch (e) {
-            setWhy(errorText(e));
+            setWhy({ record: errorText(e), failed: true });
           }
         }}>
           {why === null ? t.history.why : t.history.close}
         </button>
       </div>
-      {why !== null && <pre className="why"><SafeText text={why} /></pre>}
+      {why !== null && (why.failed ? <p className="error" role="alert">{why.record}</p> : (
+        // D67: plain words first; the engine's full record folded under Details.
+        <div className="why">
+          <p>{plainReason(line)} {plainOutcome(line.outcome)}</p>
+          <details className="record">
+            <summary>{t.plain.details}</summary>
+            <pre><SafeText text={why.record} /></pre>
+          </details>
+        </div>
+      ))}
     </li>
   );
 }

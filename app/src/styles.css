@@ -90,8 +90,14 @@ select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid 
         border-radius: 10px; padding: 0 8px; }
 .outcome { font-size: 0.85rem; color: var(--muted); margin-left: auto; }
 .outcome.moved { color: var(--ok); }
-.why { white-space: pre-wrap; font-family: inherit; background: var(--bg); padding: 8px;
-       border-radius: 6px; margin: 8px 0 0; }
+.why { background: var(--bg); padding: 8px; border-radius: 6px; margin: 8px 0 0; }
+.why p { margin: 0; }
+/* D67: the plain sentence leads; the engine's own record is folded under Details. */
+.plain { color: var(--fg); }
+.record { color: var(--muted); font-size: 0.85rem; }
+.record summary { cursor: pointer; width: fit-content; }
+.record pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: Consolas, monospace;
+              font-size: 0.8rem; margin: 6px 0 0; }
 .run { display: flex; gap: 16px; align-items: center; padding: 8px 0;
        border-bottom: 1px solid var(--line); }
 .run .status { color: var(--muted); flex: 1; }
