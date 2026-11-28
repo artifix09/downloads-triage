@@ -1,6 +1,6 @@
 # M9 brief: packaging and beta
 
-**Status: DRAFT by Claude Code on 2026-11-28, at the owner's direction to carry the work forward. Nothing here is decided. The decisions in Part A are proposals (marked "proposed"), and the questions at the end are the owner's or the architect's to answer. No M9 code is written until they are.** Branch `m9-packaging`, cut from `m8-desktop-app` because #8, #9 and #10 are not merged.
+**Status: drafted by Claude Code on 2026-11-28. The owner approved the proposals the same day ("go for it and do the best you can"), so D68 to D72 are recorded in docs/04, and the open questions are answered below; the architect confirms at the M9 review.** Branch `m9-packaging`, cut from `m8-desktop-app` because #8, #9 and #10 are not merged.
 
 ## Goal (docs/05)
 One installer with no admin prompt. A first-run check for Ollama, with the model download. Rule-only mode while the model downloads. A clean uninstall that offers to restore the quarantine.
@@ -12,19 +12,19 @@ Until now no build of the app could touch a real Downloads folder: the debug bui
 - The coding agent never runs a release build on this PC (CLAUDE.md). A release build is run only inside Windows Sandbox (the M6 kit, `docs/sandbox-run.md`) or a VM, with a generated fixture placed in that machine's own Downloads.
 - Every guard, the write boundary and undo are unchanged; M9 adds no new way to write a file.
 
-## Part A: proposed decisions
+## Part A: decisions (docs/04)
 
-- **D68 (proposed) The packaged engine: a relocatable CPython, not a freezer.**
+- **D68 The packaged engine: a relocatable CPython, not a freezer.**
   - Built by a script with uv, which is already approved: the uv-managed CPython 3.12 (python-build-standalone) and the locked wheels from `uv.lock`, with the project installed non-editable, into `engine-runtime/` among the app's resources.
   - The host starts `engine-runtime\python.exe -I -m engine.api.server --data %LOCALAPPDATA%\Triage --watch-stdin`. That is one process, so the host's fallback kill reaches the engine itself (M8 gap 3). `-I` keeps out the user's site-packages and environment variables.
   - Why not PyInstaller: it is a new dependency, and its one-file mode unpacks into the temp folder on every launch. That pattern is often flagged by antivirus, which is a poor first impression for an app that moves files.
   - Cost: the runtime is about 60 to 100 MB unpacked (to be measured; it includes LangGraph and the pywinrt OCR wheels).
-- **D69 (proposed) The installer: Tauri's NSIS bundler, per user.**
+- **D69 The installer: Tauri's NSIS bundler, per user.**
   - `bundle.windows.nsis.installMode: "currentUser"` installs under `%LOCALAPPDATA%\Programs`, with no admin prompt (docs/02).
   - Not MSI: WiX installs per machine by default.
   - The Tauri CLI fetches NSIS at build time. That is a build-tool download, so it needs approval (question 1).
   - No auto-updater in version 1: it would be a network action that docs/01 does not allow.
-- **D70 (proposed) The first-run check.**
+- **D70 The first-run check.**
   - A read-only engine endpoint, `GET /setup`, reports:
     - whether Ollama is installed (`ollama_process.installed_command()`) and answering on loopback;
     - whether `qwen3.5:4b` is present;
@@ -32,12 +32,12 @@ Until now no build of the app could touch a real Downloads folder: the debug bui
   - `POST /setup/pull` asks the local Ollama to pull the model. Ollama does the download, so the engine still makes no network call beyond loopback (G11). Progress arrives as `/events`-style status, with sizes only.
   - Until the model is present, a run is rule-only, and Home says why. This is the same mechanism as D59's rule-only reason.
   - If Ollama is not installed, the app shows its download address as text to copy, because D60 allows no opener. The app stays rule-only.
-- **D71 (proposed) Uninstall restores the quarantine, and nothing else.**
+- **D71 Uninstall restores the quarantine, and nothing else.**
   - The NSIS uninstaller asks one yes-or-no question: "Put the files in quarantine back in Downloads?". On yes, it runs the packaged engine once with a new `--restore-quarantine` flag.
   - That flag calls the executor's existing undo, limited to quarantine lines whose file is still where the app put it, with a matching hash. A file moved since is left alone, and undo's own report says so.
   - The tidy-up itself is not undone, and the category folders and the files in them stay. Deleting would break the "never deletes" rule, and docs/05 asks only for the quarantine.
   - `%LOCALAPPDATA%\Triage` (the journal) is kept, so the history survives a reinstall.
-- **D72 (proposed) How beta acceptance is measured, with no telemetry.**
+- **D72 How beta acceptance is measured, with no telemetry.**
   - Plan acceptance is the share of a run's lines approved as first proposed, with no edit. The engine works it out from the plan and the journaled edits.
   - History shows it per run, for example "You kept 47 of 50 suggestions as they were". Beta users send that number themselves, as a screenshot or in words.
   - Nothing leaves the PC, and no file name is in the number.
@@ -70,3 +70,11 @@ Auto-update; code signing, unless the owner decides otherwise (question 2); tele
 4. **Uninstall (D71):** restore the quarantine only, and keep the journal. Agreed?
 5. **Beta (D72):** who are the 5 users, and is a figure they report themselves enough evidence for the reviewer?
 6. **Order:** M9 stacks on three unmerged pull requests (#8, #9, #10). Start once these questions are answered, or wait for the merges?
+
+## Answers (2026-11-28, Claude Code at the owner's direction)
+1. Yes to both (D68, D69).
+2. Unsigned for the beta, with instructions for SmartScreen; a certificate is the owner's call before a public release (D69).
+3. In scope, pulled only when the person asks (D70).
+4. Yes (D71).
+5. The owner recruits the 5 users. The figure is computed by the engine from the journal, so it is the same number whoever reads it out (D72).
+6. Start now, stacked; rebase once #8, #9 and #10 merge.
