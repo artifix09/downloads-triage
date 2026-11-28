@@ -158,3 +158,36 @@ def test_a_stream_opened_mid_run_follows_it_to_the_end(client, data_dir):
     assert sent == journal_numbers(data_dir, run_id)
     states = [data["state"] for _, kind, data in found if kind == "status"]
     assert states[0] == "waiting" and states[-1] == "finished"
+
+
+def test_the_stream_ends_by_itself_when_the_engine_is_stopping(root, data_dir):
+    """D62: when the app's pipe closes, an open stream ends at its next poll,
+    so the engine's shutdown never has to cancel it in the middle of a read.
+    A run waiting for approval would otherwise keep it open for ever."""
+    import threading
+    import time
+
+    context = api_app.EngineContext(root=Path(root), data_dir=Path(data_dir),
+                                    deps_factory=Factory())
+    with TestClient(api_app.create_app(context, token=TOKEN, port=PORT),
+                    base_url=BASE) as client:
+        start_and_wait(client)
+        followed = {}
+        reader = threading.Thread(
+            target=lambda: followed.update(zip(("events", "raw"), read_stream(client))),
+            daemon=True)
+        reader.start()
+        time.sleep(0.5)
+        assert reader.is_alive(), "the stream should still be following a waiting run"
+        context.stopping.set()
+        reader.join(10)
+        assert not reader.is_alive(), "the stream outlived the engine's stop"
+        assert any(kind == "journal" for _, kind, _ in followed["events"])
+        client.post("/cancel", headers=AUTH, json={})
+        wait_for(client, finished)
+
+
+def test_a_new_context_is_not_stopping(root, data_dir):
+    context = api_app.EngineContext(root=Path(root), data_dir=Path(data_dir),
+                                    deps_factory=Factory())
+    assert not context.stopping.is_set()

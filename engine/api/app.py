@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -49,6 +50,10 @@ class EngineContext:
     # supplies the real one; tests supply a fake model. The engine never
     # imports the evals package, so the mock models cannot come from here.
     deps_factory: Optional[Callable[[str], Any]]
+    # Set when the engine is shutting down (D62: the app's pipe closed). Open
+    # event streams end at their next poll, so the shutdown never has to
+    # cancel one in the middle of a read.
+    stopping: threading.Event = field(default_factory=threading.Event)
 
     def __post_init__(self):
         # The store keys runs and settings on the root, so it is resolved to
@@ -387,7 +392,7 @@ def create_app(context, *, token, port, origins=()):
         async def stream():
             last, last_state, closing, quiet = after, None, False, 0.0
             while True:
-                if await request.is_disconnected():
+                if context.stopping.is_set() or await request.is_disconnected():
                     return
                 for entry in await run_in_threadpool(entries_after, run_id, last):
                     last = entry["entry_no"]

@@ -17,8 +17,11 @@ from __future__ import annotations
 import argparse
 import atexit
 import logging
+import os
 import sys
 import threading
+import time
+import traceback
 from pathlib import Path
 
 from engine import ollama_process, safe_root
@@ -49,10 +52,32 @@ def downloads_folder():
     return Path.home() / "Downloads"
 
 
-def watch_stdin(server, stream=None):
-    """Wait for standard input to close, then ask the server to stop. What
-    comes down the pipe is never looked at: only its end means anything."""
+# D62's backstop. A clean shutdown takes well under a second; this long after
+# the app's pipe closed, the engine is stuck, and it must not outlive the app.
+BACKSTOP_GRACE_SECONDS = 15.0
+BACKSTOP_EXIT_CODE = 3
+
+
+def write_stacks(err):
+    """Every thread's stack, named, so a stuck shutdown leaves evidence."""
+    names = {thread.ident: thread.name for thread in threading.enumerate()}
+    for ident, frame in sys._current_frames().items():
+        err.write(f"--- thread {names.get(ident, ident)}\n")
+        err.write("".join(traceback.format_stack(frame)))
+    err.flush()
+
+
+def watch_stdin(server, stream=None, *, stopping=None, grace=BACKSTOP_GRACE_SECONDS,
+                release=None, hard_exit=os._exit, err=None):
+    """Wait for standard input to close, then ask the server and any open
+    event streams to stop. What comes down the pipe is never looked at: only
+    its end means anything.
+
+    The thread is a daemon, so a clean exit never waits for it. If the engine
+    is still running `grace` seconds later, it writes every thread's stack to
+    standard error, releases any Ollama it started (D54), and exits hard."""
     stream = stream if stream is not None else sys.stdin.buffer
+    release = release if release is not None else ollama_process.release_all
 
     def wait():
         try:
@@ -60,7 +85,16 @@ def watch_stdin(server, stream=None):
                 pass
         except (OSError, ValueError):
             pass
+        if stopping is not None:
+            stopping.set()
         server.should_exit = True
+        time.sleep(grace)
+        out = err if err is not None else sys.stderr
+        out.write(f"engine: did not stop {grace:g} s after the app's pipe closed;"
+                  " ending it (D62)\n")
+        write_stacks(out)
+        release()
+        hard_exit(BACKSTOP_EXIT_CODE)
 
     thread = threading.Thread(target=wait, name="watch-stdin", daemon=True)
     thread.start()
@@ -112,7 +146,7 @@ def main(argv=None):
     )
     server = uvicorn.Server(config)
     if args.watch_stdin:
-        watch_stdin(server)
+        watch_stdin(server, stopping=context.stopping)
     print(f"ready {port} {token}", flush=True)
     del token
     # uvicorn's own serving loop over the socket bound above; not a shell.
