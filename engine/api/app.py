@@ -54,6 +54,9 @@ class EngineContext:
     # event streams end at their next poll, so the shutdown never has to
     # cancel one in the middle of a read.
     stopping: threading.Event = field(default_factory=threading.Event)
+    # D70: the first-run check (engine/setup.py). The launcher supplies it;
+    # without one, the setup routes answer 503.
+    setup: Optional[Any] = None
 
     def __post_init__(self):
         # The store keys runs and settings on the root, so it is resolved to
@@ -430,6 +433,24 @@ def create_app(context, *, token, port, origins=()):
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache"})
 
+    async def setup_check(request):
+        """D70: Ollama, the pinned model and memory. May borrow Ollama for a
+        moment, so the page asks once, and polls /setup/pull during a pull."""
+        if context.setup is None:
+            return _error(503, "the first-run check is not available")
+        return JSONResponse(await run_in_threadpool(context.setup.status))
+
+    async def setup_pull(request):
+        if context.setup is None:
+            return _error(503, "the first-run check is not available")
+        if request.method == "GET":
+            return JSONResponse(context.setup.pull_status())
+        # Nothing in the body: the model is the pinned one, never the page's.
+        await _body(request, {})
+        if not context.setup.start_pull():
+            return _error(409, "a download is already running")
+        return JSONResponse(context.setup.pull_status(), status_code=202)
+
     async def settings(request):
         conn = connect()
         try:
@@ -461,6 +482,8 @@ def create_app(context, *, token, port, origins=()):
         Route("/history/{run_id}", _guarded(run_lines), methods=["GET"]),
         Route("/history/{run_id}/why/{line_no:int}", _guarded(explain), methods=["GET"]),
         Route("/settings", _guarded(settings), methods=["GET", "PUT"]),
+        Route("/setup", _guarded(setup_check), methods=["GET"]),
+        Route("/setup/pull", _guarded(setup_pull), methods=["GET", "POST"]),
         Route("/events", _guarded(events), methods=["GET"]),
     ]
     app = Starlette(

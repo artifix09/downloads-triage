@@ -13,6 +13,8 @@ import type {
   Plan,
   RunLines,
   Settings,
+  Setup,
+  SetupPull,
 } from "./types";
 
 export interface Bridge {
@@ -31,6 +33,9 @@ export interface Bridge {
   settings(): Promise<Settings>;
   setMode(mode: Mode): Promise<Settings>;
   follow(onEvent: (event: EngineEvent) => void): Promise<void>;
+  setup(): Promise<Setup>;
+  pullStatus(): Promise<SetupPull>;
+  startPull(): Promise<SetupPull>;
 }
 
 // The command names; app/src-tauri/build.rs and the capability file list the
@@ -51,6 +56,9 @@ export const COMMANDS = [
   "settings_get",
   "settings_set_mode",
   "follow_events",
+  "setup_check",
+  "setup_pull_status",
+  "setup_pull_start",
 ] as const;
 
 export const tauriBridge: Bridge = {
@@ -74,6 +82,9 @@ export const tauriBridge: Bridge = {
     channel.onmessage = onEvent;
     await invoke("follow_events", { onEvent: channel });
   },
+  setup: () => invoke("setup_check"),
+  pullStatus: () => invoke("setup_pull_status"),
+  startPull: () => invoke("setup_pull_start"),
 };
 
 export function errorText(error: unknown): string {

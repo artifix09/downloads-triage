@@ -78,9 +78,27 @@ export interface RunLines {
   recovery: "finish or undo" | null;
   plan_id: string | null;
   lines: RunLine[];
+  // D72: for an approved plan, how many lines were approved as proposed.
+  acceptance: { lines: number; as_proposed: number } | null;
 }
 
 export type Mode = "local" | "small" | "rules";
+
+// D70: the first-run check (GET /setup) and the model download.
+export interface SetupPull {
+  state: "idle" | "pulling" | "done" | "failed";
+  completed: number;
+  total: number;
+  error: string | null;
+}
+
+export interface Setup {
+  ollama: "not installed" | "not running" | "running" | "unknown";
+  model: { name: string; state: "ready" | "missing" | "different" | "unknown" };
+  memory_bytes: number | null;
+  download_url: string;
+  pull: SetupPull;
+}
 
 export interface Settings {
   mode: Mode;

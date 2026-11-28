@@ -17,6 +17,9 @@ const COMMANDS: &[&str] = &[
     "settings_get",
     "settings_set_mode",
     "follow_events",
+    "setup_check",
+    "setup_pull_status",
+    "setup_pull_start",
 ];
 
 fn main() {

@@ -41,6 +41,11 @@ pub enum Call {
     SettingsGet,
     SettingsSetMode { mode: String },
     Events,
+    // D70: the first-run check, the pull's progress, and the pull. The pull
+    // takes no argument: the model is the engine's pinned one.
+    SetupCheck,
+    SetupPullStatus,
+    SetupPullStart,
 }
 
 const MAX_EDITS: usize = 5000;
@@ -136,6 +141,9 @@ impl Call {
                 (Method::Put, "/settings".into(), Some(json!({ "mode": mode })))
             }
             Events => (Method::Get, "/events".into(), None),
+            SetupCheck => (Method::Get, "/setup".into(), None),
+            SetupPullStatus => (Method::Get, "/setup/pull".into(), None),
+            SetupPullStart => (Method::Post, "/setup/pull".into(), Some(json!({}))),
         })
     }
 }
@@ -144,7 +152,7 @@ impl Call {
 /// tests/test_app_permissions.py compares this list with the engine's routes.
 pub const PATHS: &[&str] = &[
     "/history", "/history/{}", "/history/{}/why/{}", "/start", "/plan", "/approve", "/edit",
-    "/cancel", "/stop", "/undo", "/recover", "/settings", "/events",
+    "/cancel", "/stop", "/undo", "/recover", "/settings", "/events", "/setup", "/setup/pull",
 ];
 
 #[cfg(test)]
@@ -162,6 +170,15 @@ mod tests {
                    "/history/run-20261128-101500");
         assert_eq!(path(Call::Why { run_id: "run-1".into(), line_no: 7 }), "/history/run-1/why/7");
         assert_eq!(path(Call::Events), "/events");
+        assert_eq!(path(Call::SetupCheck), "/setup");
+        assert_eq!(path(Call::SetupPullStatus), "/setup/pull");
+    }
+
+    #[test]
+    fn the_pull_sends_an_empty_body_and_names_no_model() {
+        let (method, path, body) = Call::SetupPullStart.request().unwrap();
+        assert_eq!((method, path.as_str()), (Method::Post, "/setup/pull"));
+        assert_eq!(body, Some(json!({})));
     }
 
     #[test]
@@ -226,7 +243,8 @@ mod tests {
                                                 subfolder: None }] },
             Call::Cancel, Call::Stop, Call::Undo { run_id: "r".into(), file_ids: None },
             Call::Recover { run_id: "r".into(), choice: "undo".into() }, Call::SettingsGet,
-            Call::SettingsSetMode { mode: "rules".into() }, Call::Events,
+            Call::SettingsSetMode { mode: "rules".into() }, Call::Events, Call::SetupCheck,
+            Call::SetupPullStatus, Call::SetupPullStart,
         ];
         for call in calls {
             let path = call.request().unwrap().1;

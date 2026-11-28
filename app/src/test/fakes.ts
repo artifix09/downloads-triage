@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { Bridge } from "../bridge";
-import type { Current, History, Plan, PlanLine, RunLines, Settings } from "../types";
+import type { Current, History, Plan, PlanLine, RunLines, Settings, Setup, SetupPull } from "../types";
 
 export function line(over: Partial<PlanLine> = {}): PlanLine {
   return {
@@ -70,6 +70,22 @@ export function runLines(over: Partial<RunLines> = {}): RunLines {
     recovery: null,
     plan_id: "run-1-plan",
     lines: plan().lines.map((l) => ({ ...l, outcome: "moved" as const })),
+    acceptance: { lines: 3, as_proposed: 3 },
+    ...over,
+  };
+}
+
+export function pull(over: Partial<SetupPull> = {}): SetupPull {
+  return { state: "idle", completed: 0, total: 0, error: null, ...over };
+}
+
+export function setupStatus(over: Partial<Setup> = {}): Setup {
+  return {
+    ollama: "running",
+    model: { name: "qwen3.5:4b", state: "ready" },
+    memory_bytes: 16 * 1024 ** 3,
+    download_url: "https://ollama.com/download",
+    pull: pull(),
     ...over,
   };
 }
@@ -92,6 +108,9 @@ export function fakeBridge(over: Partial<Bridge> = {}): Bridge {
     settings: vi.fn(async () => settings()),
     setMode: vi.fn(async (mode) => settings({ mode })),
     follow: vi.fn(async () => undefined),
+    setup: vi.fn(async () => setupStatus()),
+    pullStatus: vi.fn(async () => pull()),
+    startPull: vi.fn(async () => pull({ state: "pulling" })),
     ...over,
   };
 }

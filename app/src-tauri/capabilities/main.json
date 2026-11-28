@@ -19,6 +19,9 @@
     "allow-recover",
     "allow-settings-get",
     "allow-settings-set-mode",
-    "allow-follow-events"
+    "allow-follow-events",
+    "allow-setup-check",
+    "allow-setup-pull-status",
+    "allow-setup-pull-start"
   ]
 }

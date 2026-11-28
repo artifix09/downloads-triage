@@ -24,7 +24,7 @@ import time
 import traceback
 from pathlib import Path
 
-from engine import ollama_process, paths, safe_root, store
+from engine import ollama_process, paths, safe_root, setup, store
 from engine.api import app as api_app
 from engine.api import models
 from engine.api import security
@@ -152,8 +152,10 @@ def main(argv=None):
     # and in any case when the engine exits (on Windows, also if it dies: the
     # server runs in a Job Object that is killed on close).
     atexit.register(ollama_process.release_all)
-    factory = models.factory(ollama_process.installed_command())
-    context = api_app.EngineContext(root=Path(root), data_dir=data_dir, deps_factory=factory)
+    command = ollama_process.installed_command()
+    factory = models.factory(command)
+    context = api_app.EngineContext(root=Path(root), data_dir=data_dir, deps_factory=factory,
+                                    setup=setup.Setup(command))
     app = api_app.create_app(context, token=token, port=port)
 
     import uvicorn

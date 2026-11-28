@@ -4,8 +4,8 @@
 - "local" and "small": the pinned model on a local Ollama, started fresh for
   the run if none answers. The model's digest is checked before the run; a
   model that is missing, or whose digest is not the pinned one, means
-  rule-only mode with the reason, journaled as `model_not_used`. The engine
-  never pulls a model.
+  rule-only mode with the reason, journaled as `model_not_used`. A run never
+  pulls a model; the person can, from the first-run check (D70, engine/setup.py).
 
 The run manager calls `release` when the run is done with the model, which
 stops a server the engine started (a fresh server per run, the owner's answer
@@ -61,8 +61,8 @@ def factory(command, *, host=ollama_process.DEFAULT_HOST):
             actual = None
         if actual is None:
             server.release()
-            return _rules(f"the model {name} is not installed, and the engine never pulls"
-                          " one; rule-only mode")
+            return _rules(f"the model {name} is not installed; it can be downloaded in"
+                          " Settings (D70); rule-only mode until then")
         if actual != pinned:
             server.release()
             return _rules(f"the model {name} has digest {actual[:12]}..., not the pinned"

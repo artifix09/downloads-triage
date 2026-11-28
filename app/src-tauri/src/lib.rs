@@ -31,6 +31,9 @@ macro_rules! app_commands {
             $crate::commands::settings_get,
             $crate::commands::settings_set_mode,
             $crate::commands::follow_events,
+            $crate::commands::setup_check,
+            $crate::commands::setup_pull_status,
+            $crate::commands::setup_pull_start,
         ]
     };
 }

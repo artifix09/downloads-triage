@@ -169,6 +169,24 @@ pub async fn settings_set_mode(state: State<'_, EngineState>, mode: String)
     blocking(&state, Call::SettingsSetMode { mode }).await
 }
 
+/// D70: the first-run check. It may borrow Ollama for a moment, so the page
+/// asks once and polls `setup_pull_status` during a download.
+#[tauri::command]
+pub async fn setup_check(state: State<'_, EngineState>) -> Result<Value, ApiError> {
+    blocking(&state, Call::SetupCheck).await
+}
+
+#[tauri::command]
+pub async fn setup_pull_status(state: State<'_, EngineState>) -> Result<Value, ApiError> {
+    blocking(&state, Call::SetupPullStatus).await
+}
+
+/// Starts the download of the engine's pinned model; the page cannot name one.
+#[tauri::command]
+pub async fn setup_pull_start(state: State<'_, EngineState>) -> Result<Value, ApiError> {
+    blocking(&state, Call::SetupPullStart).await
+}
+
 /// The event stream (D52), passed on through a channel. Only the fields the
 /// engine sends are passed; a newer follow ends an older one.
 pub fn to_page(kind: &str, data: &str) -> Option<Value> {

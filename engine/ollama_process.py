@@ -16,7 +16,8 @@ agent still has no shell. The rules, from D54 and the owner's answer of
   in a Job Object that kills the whole tree on close, so the model runner it
   starts (`llama-server.exe`, ~3.7 GB in M6) cannot outlive it, even if the
   engine itself dies. Elsewhere it gets its own process group.
-- No model is ever pulled. That is engine/api/models.py's rule.
+- A run never pulls a model (engine/api/models.py); only the person can, through
+  the first-run check (D70, engine/setup.py).
 """
 
 from __future__ import annotations
