@@ -11,6 +11,16 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-28 (session 19): M8 pushed and pull request #10 opened (based on `m7-engine-api`), at the owner's choice before the tester session. CI's first run failed one test per OS; fixed with D66; CI green.
+  - Date: 2026-11-28
+  - Milestone: M8, the desktop app.
+  - Done:
+    - PR #10 opened with the M8 report as its description.
+    - CI `46137575107` on `b52617a`: both app jobs green (the host's first Linux build); tests failed one lifecycle test each. windows-latest: an open `/events` stream kept the engine alive past 30 s after its pipe closed. ubuntu-latest: the test's teardown called `communicate()` on a closed stdin.
+    - `f559c4a`, tests first: D66, open streams end by themselves when the engine is stopping (0.5 s, was 3.5 s by cancellation), and a 15 s backstop that writes thread stacks, releases Ollama and exits with code 3. The teardown fixed.
+  - Tests and eval results: locally 1948 passed, 4 skipped; Rust 29. CI `46140591103` on `f559c4a`: all four jobs green (Windows 1948 passed, 4 skipped; Ubuntu 1926 passed, 26 skipped; app 27 + 2 Rust on each). No scorecard: nothing in classifying or applying changed.
+  - Next step: the tester session (`docs/m8-tester-script.md`), the owner's to run; the reviews of #8, #9 and #10.
+  - Open questions: the M8 report's heading 9 (who tests and when; plain words for Why?). D66 for the architect to confirm. The cause of the windows-latest hang was not seen; if the backstop ever fires, its stack dump will show it.
 - 2026-11-28 (session 18): M8 built and the report written (below), tests first. Local only, on `m8-desktop-app`; not pushed.
   - Date: 2026-11-28
   - Milestone: M8, the desktop app.
@@ -68,7 +78,7 @@ M8, the desktop app. Branch `m8-desktop-app`, from `docs/briefs/M8-brief.md` and
 |---|---|---|
 | docs/05: a non-technical tester completes tidy, approve and undo with no help | **not yet run** | Needs a person who has never seen the app; the owner runs `docs/m8-tester-script.md` on the developer build and a generated fixture. Claude Code's own run of the same flow (below) is not this check |
 | docs/05: the app cannot read files on its own (Tauri permission test) | **pass** | `app/src-tauri/src/permission_tests.rs` (5) builds the app on Tauri's mock runtime with its real config and capabilities. The app's `engine_info` passes. Refused by the access control ("not allowed" or "not found"): fs read_file, read_text_file, read_dir, write_file and remove; shell execute, spawn and open; http fetch; opener open_path and open_url; dialog open; process exit; core path, event, webview, window, app and resources calls; five unknown commands; any command from `https://example.com`, `http://127.0.0.1:8000` or `http://tauri.localhost.evil.example`. `tests/test_app_permissions.py` (10) checks: the capability; the two dependency lists; the CSP; that only `bridge.ts` calls the host and nothing calls `fetch` or a socket; no markup from text; every name through SafeName; the host's paths equal the engine's routes; one program started; the token read only for the header |
-| CI is green on windows-latest and ubuntu-latest | **not yet run** | Not pushed. Locally on Windows: Python 1944 passed and 4 skipped, web 47 passed, Rust 29 passed. The Linux build of the host (WebKitGTK) has not been compiled anywhere yet |
+| CI is green on windows-latest and ubuntu-latest | **pass** | Run `46140591103` on `f559c4a` (PR #10): tests (windows-latest) 1948 passed, 4 skipped; tests (ubuntu-latest) 1926 passed, 26 skipped; app (windows-latest) and app (ubuntu-latest) each typecheck, vitest, page build, and Rust 27 + 2 passed, so the host compiles and drives the real engine on Linux too. The first run, `46137575107` on `b52617a`, failed one lifecycle test on each OS; fixed in `f559c4a` (D66, heading 6) |
 | Brief: the host drives the real engine end to end | **pass** | `app/src-tauri/tests/engine_e2e.rs::tidy_edit_approve_follow_explain_and_undo_through_the_host`. It launches the real engine through the launcher on a temporary fixture, in rule-only mode, and runs: start; the plan, with the U+202E name arriving unchanged and labelled untrusted; an edit; the stale plan's approval refused (409); approve; events with no name, `input` or `output`; history outcomes; Why?; undo. Every file comes back byte for byte, and the engine is gone after `shut_down` |
 | Brief: the web screens | **pass** | `app/src/test/screens.test.tsx` (28), `names.test.tsx` (13), `app.test.tsx` (6) |
 | Brief: the engine changes | **pass** | `tests/test_api_history.py` (10), `tests/test_api_lifecycle.py` (4) |
@@ -93,6 +103,7 @@ None changed in the engine. Shown in the app:
 3. **The Windows manifest (Common Controls v6) is linked into every binary from build.rs**, not embedded by tauri-build into the app alone. Without it the Rust test executables do not start on Windows (`STATUS_ENTRYPOINT_NOT_FOUND`). It also asks for `asInvoker`, so no admin prompt (docs/02).
 4. **Plans over 30 lines open folded by category** (Needs your look and Quarantine open). D65 said "grouped by category"; the fold was added after the real 540-line plan was a wall of change boxes.
 5. **The window is 900x640 and centred.** At 980x760 it was taller than this PC's screen at its scaling, which hid the pinned Approve bar behind the taskbar. Commit `8b051a0` calls the screen "1080p at 300%"; the screen's real size was not measured. What was seen is the 980x760 window drawn at 2976x2200 pixels, running under the taskbar.
+6. **D66, added after the first CI run.** On windows-latest, with `/events` open, the engine was still alive 30 s after its pipe closed. Locally it stopped in 3.5 s, but only because uvicorn's graceful-shutdown timeout cancelled the stream. Now the watcher sets a `stopping` event that open streams check at each poll, so they end by themselves: about 0.5 s, nothing on stderr, in 20 of 20 local runs. If the engine is still running 15 s later, it writes every thread's stack to stderr, releases any Ollama it started and exits with code 3. The CI cause itself was not seen; the backstop leaves that evidence if it recurs. The Ubuntu failure was the test's own teardown (`communicate()` after closing stdin raises on POSIX), also fixed.
 
 ## 7. New dependencies
 
@@ -103,8 +114,8 @@ D60, approved by the owner on 2026-11-28. Pinned:
 ## 8. Known gaps and risks
 
 1. The tester check has not been run, so M8's first acceptance check is open.
-2. CI has not run. The host has never been compiled on Linux, and the CI job installs WebKitGTK for it.
-3. If the engine ever ignored its closed pipe, the host's fallback kill would reach `uv`, not the `python` it started. The pipe was shown to work: the app was killed and closed, and the engine left both times. M9's packaged engine is one process.
+2. ~~CI has not run.~~ Closed: green on both platforms (heading 3). Only the host's tests and a debug build were run on Linux; the app was not opened there.
+3. ~~If the engine ever ignored its closed pipe, the host's fallback kill would reach `uv`.~~ Narrowed by D66: the engine ends itself 15 s after its pipe closes, whatever else is stuck. The host's fallback still reaches `uv`; M9's packaged engine is one process. Why the engine hung on windows-latest is still unknown.
 4. **Words a non-technical person may not understand:**
    - Why? shows the engine's record, with rule ids, guard ids and full paths.
    - A rule's reason reads like "Rule: medical.report flagged it as Medical (G5)".
@@ -120,7 +131,7 @@ D60, approved by the owner on 2026-11-28. Pinned:
 
 ## 10. Next step
 
-The tester session. Then push `m8-desktop-app` and open the M8 pull request, based on `m7-engine-api` while #9 is open; CI on both platforms; the reviews of #8, #9 and the M8 pull request. Then M9: the packaged engine, the installer, and the first-run Ollama check.
+Pushed before the tester session, at the owner's choice, so the Linux build was tried early: PR #10, based on `m7-engine-api` while #9 is open; CI green. Next: the tester session; then the reviews of #8, #9 and #10. Then M9: the packaged engine, the installer, and the first-run Ollama check.
 
 - 2026-11-28 (session 17, continued): M7 built, the report written (below), two gaps closed, and the branch pushed at the owner's word ("do the best you can and push it").
   - Date: 2026-11-28
