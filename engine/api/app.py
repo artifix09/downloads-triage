@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
-from engine import graph, journal, memory, paths, store, why
+from engine import edits as edits_module, graph, journal, memory, paths, store, why
 from engine.api import runs
 from executor import recovery
 from executor import undo as undo_module
@@ -341,6 +341,7 @@ def create_app(context, *, token, port, origins=()):
             run = dict(store.get_run(conn, run_id))
             plan_id = _plan_for_why(conn, run_id)
             lines = [] if plan_id is None else shown_lines(conn, run_id, plan_id)
+            approved = plan_id is not None and store.approval_for_plan(conn, plan_id) is not None
             outcome = _outcomes(conn, run_id)
             recovering = run_id in interrupted(conn)
         finally:
@@ -355,6 +356,13 @@ def create_app(context, *, token, port, origins=()):
             "recovery": "finish or undo" if recovering else None,
             "plan_id": plan_id,
             "lines": lines,
+            # D72: the share of the approved plan's lines approved as first
+            # proposed. A changed line carries person.edit (D55).
+            "acceptance": {
+                "lines": len(lines),
+                "as_proposed": sum(1 for line in lines
+                                   if line["rule_id"] != edits_module.PERSON_RULE),
+            } if approved else None,
         })
 
     async def explain(request):
