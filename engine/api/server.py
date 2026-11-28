@@ -24,10 +24,11 @@ import time
 import traceback
 from pathlib import Path
 
-from engine import ollama_process, safe_root
+from engine import ollama_process, paths, safe_root, store
 from engine.api import app as api_app
 from engine.api import models
 from engine.api import security
+from executor import undo
 
 
 def downloads_folder():
@@ -101,6 +102,18 @@ def watch_stdin(server, stream=None, *, stopping=None, grace=BACKSTOP_GRACE_SECO
     return thread
 
 
+def restore_quarantine(root, data_dir):
+    """D71: the executor's undo of every quarantine on this root. Prints
+    counts only: a file name is data, and the uninstaller shows nothing."""
+    conn = store.connect(data_dir)
+    try:
+        summary = undo.restore_quarantine(conn, root)
+    finally:
+        conn.close()
+    print(f"restored {summary['restored']}, left alone {summary['left_alone']}", flush=True)
+    return 0
+
+
 def parse(argv):
     parser = argparse.ArgumentParser(prog="engine.api.server")
     parser.add_argument("--dev-root", help="a temporary fixture root, for development only")
@@ -111,6 +124,10 @@ def parse(argv):
     # exited or crashed), the engine shuts down through its normal exit path.
     parser.add_argument("--watch-stdin", action="store_true",
                         help="exit when standard input closes")
+    # D71: the uninstaller's one call. Restore the quarantine and exit; no
+    # server, no model, no token.
+    parser.add_argument("--restore-quarantine", action="store_true",
+                        help="put quarantined files back in Downloads, then exit")
     return parser.parse_args(argv)
 
 
@@ -124,6 +141,9 @@ def main(argv=None):
     else:
         root = downloads_folder()
     data_dir = Path(args.data)
+
+    if args.restore_quarantine:
+        return restore_quarantine(paths.resolve_real(Path(root)), data_dir)
 
     sock = security.bind_loopback()
     port = sock.getsockname()[1]
