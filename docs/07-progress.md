@@ -11,6 +11,13 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-28 (session 19, end): M9 not started; a draft brief written instead, on `m9-packaging` (local only, not pushed).
+  - Date: 2026-11-28
+  - Milestone: M9, packaging and beta (draft brief only).
+  - Done: `docs/briefs/M9-brief.md`, with D68 to D72 as proposals: a relocatable uv-managed CPython runtime rather than PyInstaller; Tauri's NSIS bundler, per user; a first-run `/setup` check with the model pull done by Ollama; uninstall restores the quarantine and nothing else; beta acceptance shown on screen, with no telemetry. None is recorded in docs/04, because none is decided.
+  - Tests and eval results: none for M9. PR #10's CI on `015004b` (D67 included), run 46150017730, is green: Windows 1950 passed, 4 skipped; Ubuntu 1928 passed, 26 skipped; both app jobs passed.
+  - Next step: the owner's answers to the brief's six questions; the M8 tester session; the reviews of #8, #9 and #10.
+  - Open questions: the M9 brief's six; who tests M8, and when.
 - 2026-11-28 (session 19): M8 pushed and pull request #10 opened (based on `m7-engine-api`), at the owner's choice before the tester session. CI's first run failed one test per OS; fixed with D66; CI green. Then D67, plain words, at the owner's direction to decide.
   - Date: 2026-11-28
   - Milestone: M8, the desktop app.
