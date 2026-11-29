@@ -11,6 +11,15 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-29 (session 20): M9 built, apart from the two acceptance checks a person has to do. On `m9-packaging`, local, not pushed.
+  - Date: 2026-11-29
+  - Milestone: M9, packaging and beta.
+  - Done (each piece tests first): D72 acceptance in `GET /history/<run>`; D71 `--restore-quarantine`; D70 `/setup` and `/setup/pull`, through the host and the bridge; D68 `packaging/build_runtime.py` (119 MB runtime); the release launcher (packaged runtime, `%LOCALAPPDATA%\Triage`, no dev root); D69 the NSIS installer (`tauri.bundle.conf.json`, per user, no WebView2 bootstrapper) and the uninstall hook (`windows/hooks.nsh`); `packaging/build_installer.py`; a CI job that builds the installer as an artifact; the Settings model section and the History acceptance line; a second Sandbox kit (`stage-installer.ps1`, `installer.wsb`, `inside-installer.ps1`) for the installer run. D73 records the details D69 and D71 left open. Version 0.9.0.
+  - Built locally: `build/installer-20261128-191419/Downloads Triage_0.8.0_x64-setup.exe`, 28,712,617 bytes, sha256 `ede5274931e109616481faab5765ee361aca3ff32c227b1357f7bc83730643c8` (built before the version bump, so it is still named 0.8.0). It was not installed or run on this PC.
+  - Tests and eval results: `tests/test_installer.py` and `tests/test_restore_quarantine.py` 18 passed; the host's `cargo test --locked` 30 + 2 passed; the page's vitest 81 passed (8 new); `pnpm typecheck` clean. The full Python suite was **not** completed: Claude Code stopped it at about 72% because the PC ran low on memory (no failure up to that point). It needs a full run, locally or on CI, before the PR.
+  - Not done, and needs a person: (1) the Sandbox installer run (docs/sandbox-run.md, "M9: the installer run"): no admin prompt, tidy, undo, uninstall restoring the quarantine; (2) docs/05's acceptance on a clean Windows 11 VM with 8 GB; (3) 5 beta users reaching 85% plan acceptance. None of these can be claimed yet.
+  - Next step: a full suite run; push `m9-packaging` and let CI build the installer; the owner runs the Sandbox kit; then the M9 report and PR. Still open: the M8 tester session and the reviews of #8, #9 and #10.
+  - Open questions: (1) is the WebView2 skip right for every Windows 11 PC the beta targets (D73 (1))? The Sandbox run will show whether it starts there; (2) who are the 5 beta users, and how do they send their figure (D72)?
 - 2026-11-28 (session 19, end): M9 not started; a draft brief written instead, on `m9-packaging` (local only, not pushed).
   - Date: 2026-11-28
   - Milestone: M9, packaging and beta (draft brief only).
