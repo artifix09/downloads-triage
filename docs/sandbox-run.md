@@ -39,3 +39,24 @@ The fixture root is discarded with the Sandbox, so the scorecard cannot be recom
 ```powershell
 uv run python -m engine.dev why --data C:\TriageSandbox\out\s1729\data --run run-1 --plan run-1-plan --file <name>
 ```
+
+## M9: the installer run
+The acceptance run for the installer (docs/05-milestones.md, M9). A release build works on the real Downloads folder, so it is only ever installed inside the Sandbox, whose Downloads is filled with the fixture and discarded afterwards. The Sandbox has no network, so Ollama is absent: the app runs on rules only, and Settings shows the first-run check's "Ollama is not installed" text, which is part of what is checked.
+
+1. **Build the installer, on the host:** `uv run python packaging/build_installer.py`. It prints the installer's path and sha256. CI also builds one on every push (the `installer` job's artifact).
+2. **Stage, on the host**, from the repository root in an ordinary PowerShell. It needs no network, and refuses a stage or out folder that is not empty:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File evals\sandbox\stage-installer.ps1
+   ```
+   It copies the newest `build\installer-*\*.exe` (or `-Installer <path>`) and its sha256 into `C:\TriageSandbox\install-stage`, builds a fresh fixture (seed 1729) there, and makes an empty `C:\TriageSandbox\install-out`.
+3. **Open the Sandbox:** double-click `evals\sandbox\installer.wsb`. At logon, `inside-installer.ps1` checks the installer's hash, copies the fixture into the Sandbox's own Downloads (never following a link), saves a listing, and starts the installer. Then it waits for a person at each step and saves a listing after it:
+   1. install: **no administrator prompt** should appear;
+   2. Settings: the local model text; then tidy, check the plan, approve;
+   3. History: the "You kept X of Y suggestions as they were" line; undo the tidy-up;
+   4. tidy and approve again, so some files are in quarantine; close the app;
+   5. uninstall from Settings > Apps, answering **Yes** to putting quarantined files back.
+4. **Read the results on the host**, in `C:\TriageSandbox\install-out`: `transcript.txt`, the listings `1-before.txt` to `5-after-uninstall.txt`, the store in `data\`, and the person's `notes.txt`. Passing means: no admin prompt; `3-after-undo` equals `1-before` apart from empty folders the tidy-up made; `5-after-uninstall` has no file left under `_Quarantine`; and the journal chain of each run in `data\` verifies, from the repository's own environment (an empty list means intact):
+   ```powershell
+   uv run python -c "from engine import journal, store; c = store.connect(r'C:\TriageSandbox\install-out\data'); print([journal.verify_chain(c, r, check_head=False) for r in ('run-1', 'run-2')])"
+   ```
+5. **Close the Sandbox.** The stage and out folders are left for the owner to remove.
