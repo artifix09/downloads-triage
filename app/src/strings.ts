@@ -201,6 +201,27 @@ export const t = {
     } as Record<string, string>,
     back: "Back",
     close: "Close",
+    acceptance: (kept: number, total: number) =>
+      `You kept ${kept} of ${total} suggestions as they were (${Math.round((100 * kept) / total)}%).`,
+  },
+  setup: {
+    title: "The local model",
+    checking: "Checking the local model…",
+    ready: "The model is ready.",
+    noOllama:
+      "Ollama is not installed. The local model runs in Ollama, a free program. To install it, copy this address into your browser:",
+    notRunning: "Ollama is installed, but it did not start. Restart the PC, then open Settings again.",
+    rulesUntil: "Sorting uses rules only until then.",
+    missing: "The model is not downloaded yet. Sorting uses rules only until it is.",
+    different:
+      "The model on this PC is not the version this app was tested with, so sorting uses rules only.",
+    unknown: "The model could not be checked.",
+    download: "Download the model (about 3.3 GB)",
+    downloading: (percent: number | null) =>
+      percent === null ? "Downloading…" : `Downloading… ${percent}%`,
+    downloadHint: "You can keep using the app; sorting uses rules only until the download ends.",
+    lowMemory: (gb: number) =>
+      `This PC has ${gb} GB of memory. The local model needs about 8 GB, so rules only may work better here.`,
   },
   settings: {
     title: "Settings",

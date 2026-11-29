@@ -121,3 +121,9 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px 
 .group-toggle { border: none; background: none; padding: 4px 0; font: inherit; font-weight: 600;
                 color: var(--fg); }
 .group h3 { margin: 16px 0 6px; }
+
+/* M9: the local model section in Settings (D70), acceptance in History (D72). */
+.model { margin-top: 20px; }
+.model progress { width: 100%; max-width: 360px; }
+code.copy { user-select: all; background: var(--bg); padding: 2px 6px; border-radius: 4px; }
+.acceptance { color: var(--muted); margin: 0 0 12px; }
