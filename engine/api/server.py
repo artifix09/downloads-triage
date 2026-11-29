@@ -111,7 +111,9 @@ def restore_quarantine(root, data_dir):
     finally:
         conn.close()
     print(f"restored {summary['restored']}, left alone {summary['left_alone']}", flush=True)
-    return 0
+    # 0: everything went back. 2: some files were changed or moved since, and
+    # were left where they are; the uninstaller says so. (1 is an error.)
+    return 2 if summary["left_alone"] else 0
 
 
 def parse(argv):

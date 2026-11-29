@@ -154,7 +154,9 @@ def test_the_command_line_names_no_file(two_runs, data_dir):
         [sys.executable, "-m", "engine.api.server", "--dev-root", str(root),
          "--data", str(data_dir), "--restore-quarantine"],
         cwd=REPO, capture_output=True, text=True, timeout=120)
-    assert done.returncode == 0, done.stderr
+    # 2: done, but a file was left alone; the uninstaller says so (D71).
+    assert done.returncode == 2, done.stderr
+    assert done.stdout.strip() == "restored 2, left alone 1"
     for name in QUARANTINED + ("alpha.txt", "gamma.pdf"):
         assert name not in done.stdout and name not in done.stderr
     two_runs["conn"] = store.connect(data_dir)

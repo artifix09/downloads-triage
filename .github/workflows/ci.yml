@@ -83,3 +83,43 @@ jobs:
       - name: Test the host
         working-directory: app/src-tauri
         run: cargo test --locked
+
+  # M9 (D68, D69): the Windows installer, built and kept as an artifact. It is
+  # never installed or run on the runner: a release build works on the real
+  # Downloads folder, so it only ever runs inside Windows Sandbox or a VM.
+  installer:
+    name: installer (windows-latest)
+    runs-on: windows-latest
+    needs: [test, app]
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.2
+        with:
+          enable-cache: true
+
+      - name: Sync the locked environment (the runtime is built from it)
+        run: uv sync --locked
+
+      - name: Install pnpm (the version package.json names)
+        run: npm install -g pnpm@12.23.0
+
+      - name: Install the page's locked packages
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the installer (runtime, page, host, NSIS)
+        run: uv run python packaging/build_installer.py
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: downloads-triage-installer
+          path: |
+            build/installer-*/*.exe
+            build/installer-*/engine-runtime/BUILD-TRIAGE.txt
+          if-no-files-found: error
+          retention-days: 30

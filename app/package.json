@@ -1,7 +1,7 @@
 {
   "name": "downloads-triage-app",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.9.0",
   "type": "module",
   "description": "The desktop app for the Downloads Triage Agent (M8). The page talks only to its Rust host (D61).",
   "scripts": {
