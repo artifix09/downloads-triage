@@ -51,7 +51,21 @@ def managed_python():
     if not venv_python.exists():
         run("uv", "sync", "--locked")
     base = run(str(venv_python), "-I", "-c", "import sys; print(sys.base_prefix)").strip()
-    return Path(base).resolve()
+    managed = run("uv", "python", "dir").strip()
+    return check_managed(Path(base), Path(managed))
+
+
+def check_managed(base, managed_dir):
+    """D68 ships uv's own CPython build. A Python uv did not install (a CI
+    runner's hostedtoolcache one, or a person's own) is refused, never copied:
+    it differs from what was tested and carries its own extras. Set
+    UV_PYTHON_PREFERENCE=only-managed and run `uv sync` again."""
+    real = base.resolve()
+    if not real.is_relative_to(managed_dir.resolve()):
+        raise SystemExit(f"{real} is not a uv-managed Python (uv keeps those in "
+                         f"{managed_dir}); set UV_PYTHON_PREFERENCE=only-managed, "
+                         "remove .venv and run uv sync")
+    return real
 
 
 def runtime_python(runtime):
@@ -106,7 +120,8 @@ def build(out, offline=False):
             commit += " (with uncommitted changes)"
     except SystemExit:
         commit = "unknown"
-    lock = hashlib.sha256((REPO / "uv.lock").read_bytes()).hexdigest()
+    # Normalized, so a CRLF checkout records the same hash as an LF one.
+    lock = hashlib.sha256((REPO / "uv.lock").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     (out / "BUILD-TRIAGE.txt").write_text(
         f"commit {commit}\nuv.lock sha256 {lock}\npython {version}\n"
         f"packages {' '.join(PACKAGES)}\n", encoding="utf-8")

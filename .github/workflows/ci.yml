@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+# D68: every job uses uv's own CPython build, the one the installer ships,
+# never the runner's preinstalled Python (packaging/build_runtime.py refuses
+# that one).
+env:
+  UV_PYTHON_PREFERENCE: only-managed
+
 jobs:
   test:
     name: tests (${{ matrix.os }})

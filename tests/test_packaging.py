@@ -88,9 +88,13 @@ def test_the_engines_dependencies_import(runtime, tmp_path):
 
 def test_the_build_records_what_went_in(runtime):
     record = (runtime / "BUILD-TRIAGE.txt").read_text(encoding="utf-8")
-    lock = (REPO / "uv.lock").read_bytes()
+    # Line endings are normalized, so a CRLF checkout (Windows runners set
+    # core.autocrlf) records the same hash as an LF one (2026-11-29).
+    lock = (REPO / "uv.lock").read_bytes().replace(b"\r\n", b"\n")
     import hashlib
-    assert hashlib.sha256(lock).hexdigest() in record
+    assert f"uv.lock sha256 {hashlib.sha256(lock).hexdigest()}" in record
+    crlf = hashlib.sha256(lock.replace(b"\n", b"\r\n")).hexdigest()
+    assert crlf not in record
     assert re.search(r"python 3\.12\.\d+", record)
 
 
@@ -135,3 +139,32 @@ def test_the_packaged_engine_starts_tidies_by_rules_and_stops_with_its_pipe(runt
         for pipe in (proc.stdout, proc.stderr):
             pipe.close()
     assert sorted(p.name for p in root.iterdir()) == ["notes.txt", "song.mp3"]
+
+
+def _build_module():
+    sys.path.insert(0, str(BUILD.parent))
+    try:
+        import build_runtime
+    finally:
+        sys.path.pop(0)
+    return build_runtime
+
+
+def test_the_build_refuses_a_python_uv_does_not_manage(tmp_path):
+    """D68 ships the uv-managed CPython. A runner's or a person's own Python
+    (CI's hostedtoolcache one, 2026-11-29) is refused, not copied."""
+    build_runtime = _build_module()
+    managed = tmp_path / "uv-python"
+    inside = managed / "cpython-3.12.10-windows-x86_64-none"
+    outside = tmp_path / "hostedtoolcache" / "Python" / "3.12.10" / "x64"
+    inside.mkdir(parents=True)
+    outside.mkdir(parents=True)
+    assert build_runtime.check_managed(inside, managed) == inside.resolve()
+    with pytest.raises(SystemExit, match="not a uv-managed Python"):
+        build_runtime.check_managed(outside, managed)
+
+
+def test_ci_asks_uv_for_managed_pythons_only():
+    workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    top = workflow.split("\njobs:", 1)[0]
+    assert re.search(r"^env:\n  UV_PYTHON_PREFERENCE: only-managed$", top, re.M)
