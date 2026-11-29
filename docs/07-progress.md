@@ -11,6 +11,11 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-29 (session 20, later): M9 pushed and draft pull request #11 opened (based on `m8-desktop-app`), at the owner's "go for the best decision".
+  - Done: CI's first run on `m9-packaging` (46229848886) was green, but its installer had copied the runner's preinstalled Python 3.12.10, not uv's own build (62 MB against 29 MB locally), and recorded a CRLF hash of `uv.lock`. Fixed, tests first (D73 (7)): `build_runtime.py` refuses a Python outside `uv python dir`; CI sets `UV_PYTHON_PREFERENCE: only-managed`; the lock hash is LF-normalized.
+  - Tests and eval results: run 46242616801 on `dd68dfb`, green. Windows 2001 passed, 4 skipped; Ubuntu 1979 passed, 26 skipped; both app jobs passed; installer job passed (`Downloads Triage_0.9.0_x64-setup.exe`, 28,851,202 bytes, sha256 `76dcfaef31816e9118559a22e7cb3bf25169a276b7abd1b1c9792e637b9cd7a3`, uv CPython 3.12.16). This replaces the incomplete local suite run of the entry below. The installer has not been installed or run anywhere.
+  - Next step: the owner runs the Sandbox installer kit with that artifact (docs/sandbox-run.md, "M9: the installer run"); then the beta. #11 leaves draft when the install run passes.
+  - Open questions: as below (the beta users; the WebView2 skip).
 - 2026-11-29 (session 20): M9 built, apart from the two acceptance checks a person has to do. On `m9-packaging`, local, not pushed.
   - Date: 2026-11-29
   - Milestone: M9, packaging and beta.
