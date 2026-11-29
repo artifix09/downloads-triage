@@ -1,0 +1,29 @@
+﻿PASS installer is the staged one (Downloads Triage_0.9.0_x64-setup.exe 4ff00fde437161cdadcbed50e84809a6c7e060e1445eb9b3e51ff693ac4fdb89)
+PASS installer manifest asks for no elevation (level=asInvoker)
+PASS the local copy is the same installer
+FAIL the unsigned installer runs with Smart App Control in this state (state 1; This command cannot be run due to the error: An Application Control policy has blocked this file.)
+NOTE Smart App Control switched off in this Sandbox for the rest of the run
+PASS silent install exit code 0 (exit 0)
+PASS WebView2 is present after the install (before 'HKLM: 158.0.4370.33', after 'HKLM: 158.0.4370.33')
+PASS uninstall key is per user only (HKCU 1, HKLM 0)
+PASS installed under LOCALAPPDATA (C:\Users\WDAGUtilityAccount\AppData\Local\Downloads Triage)
+PASS the packaged runtime is installed (C:\Users\WDAGUtilityAccount\AppData\Local\Downloads Triage\engine-runtime\python.exe)
+NOTE WebView2 registered as 158.0.4370.33 but on disk as 158.0.4370.45; the app was pointed at the folder on disk (Sandbox only)
+PASS the app window opens
+PASS the app starts the packaged engine on LOCALAPPDATA\Triage, no dev root ("\\?\C:\Users\WDAGUtilityAccount\AppData\Local\Downloads Triage\engine-runtime\python.exe" -I -m engine.api.server --data C:\Users\WDAGUtilityAccount\AppData\Local\Triage --watch-stdin)
+PASS the page shows the Tidy button (the engine answered) (10 texts)
+PASS closing the app stops its engine (D62)
+PASS the installed engine shakes hands (port 59397)
+PASS the first-run check reports no Ollama (no network here) (ollama=not installed)
+PASS the tidy-up moved files (status applied)
+PASS acceptance is reported (D72) (540 of 540)
+PASS undo puts every file back as it was (0 differences)
+PASS the second tidy-up put files in quarantine (84 files)
+PASS the engine stops when its pipe closes (exit 0)
+PASS the uninstaller asked the D71 question (pressed: Uninstall, Yes, Close)
+PASS every quarantined file is back in Downloads (0 left in _Quarantine)
+PASS each one is at the top of Downloads again (0 missing)
+PASS the program is removed
+PASS its uninstall key is removed
+PASS the journal is kept
+exit 1

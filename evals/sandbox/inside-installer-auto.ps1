@@ -148,6 +148,10 @@ function Invoke-Tidy {
 
 # --- UI Automation, inside the Sandbox's own session only --------------------
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Namespace Triage -Name Click -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern System.IntPtr SendMessage(System.IntPtr hWnd, uint msg, System.IntPtr w, System.IntPtr l);
+'@
 $UIA = [System.Windows.Automation.AutomationElement]
 $Tree = [System.Windows.Automation.TreeScope]
 
@@ -335,9 +339,12 @@ try {
     $deadline = (Get-Date).AddMinutes(5)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 700
-        # NSIS 3 runs the uninstaller from a copy in %TEMP% named Au_.exe (older
-        # versions: Un_A.exe); try 4 matched only the old name and saw nothing.
-        $ids = @(Get-Process | Where-Object { $_.Name -like 'Au_*' -or $_.Name -like 'Un_*' -or $_.Name -like 'uninstall*' } | ForEach-Object Id)
+        # NSIS runs the uninstaller from a copy in %TEMP%\~nsu<n>.tmp\, whose
+        # name varies by version (Un.exe here, per try 7's diagnostic; Au_.exe
+        # or Un_A.exe elsewhere), so the folder is matched, not the name.
+        $ids = @(Get-Process | Where-Object {
+            $path = try { $_.Path } catch { '' }
+            ($path -like '*\~nsu*.tmp\*') -or $_.Name -like 'uninstall*' } | ForEach-Object Id)
         if (((Get-Date) - $lastSnap).TotalSeconds -ge 5) {
             $lastSnap = Get-Date
             $new = @(Get-Process | Where-Object { try { $_.StartTime -gt $t0 } catch { $false } } |
@@ -353,13 +360,27 @@ try {
             $texts = @(Get-Texts $w) -join ' | '
             if ($texts -like '*Put the files in quarantine back in Downloads*') { $asked = $true }
             if ($texts -ne $seenTexts) { Write-Host "uninstaller: $texts"; $seenTexts = $texts }
-            $buttons = $w.FindAll($Tree::Descendants, [System.Windows.Automation.PropertyCondition]::new(
-                $UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
-            foreach ($want in 'Yes', 'OK', 'Uninstall', 'Next >', 'Finish', 'Close') {
+            # Buttons by their type's name: try 8's ControlType condition matched
+            # nothing although the window's texts showed Uninstall and Cancel.
+            # By exact name, any type: try 9 found no element typed as a button
+            # in this window, although its texts showed Uninstall and Cancel.
+            $wanted = 'Yes', 'OK', 'Uninstall', 'Next >', 'Finish', 'Close'
+            $buttons = @($w.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                Where-Object { $wanted -contains $_.Current.Name })
+            $diag.Add("   named: $(($buttons | ForEach-Object { "$($_.Current.Name)[$($_.Current.ControlType.ProgrammaticName), enabled=$($_.Current.IsEnabled), hwnd=$($_.Current.NativeWindowHandle)]" }) -join ', ')")
+            foreach ($want in $wanted) {
                 $b = $buttons | Where-Object { $_.Current.Name -eq $want -and $_.Current.IsEnabled } | Select-Object -First 1
                 if ($b) {
-                    $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                    $pressed.Add($want); Write-Host "pressed $want"
+                    try {
+                        $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                        $how = 'invoke'
+                    } catch {
+                        # The standard Windows click message to the button itself.
+                        [Triage.Click]::SendMessage([IntPtr]$b.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+                        $how = "BM_CLICK ($($_.Exception.Message))"
+                    }
+                    $pressed.Add($want); Write-Host "pressed $want by $how"; $diag.Add("   pressed $want by $how")
+                    Start-Sleep -Milliseconds 800
                     break
                 }
             }
