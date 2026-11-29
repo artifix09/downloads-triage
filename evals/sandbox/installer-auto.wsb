@@ -1,0 +1,26 @@
+<Configuration>
+  <!-- M9: the unattended installer acceptance run (8 GB, as docs/05 asks). See docs/sandbox-run.md. -->
+  <Networking>Disable</Networking>
+  <VGpu>Disable</VGpu>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <PrinterRedirection>Disable</PrinterRedirection>
+  <ProtectedClient>Disable</ProtectedClient>
+  <MemoryInMB>8192</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>C:\TriageSandbox\install-stage</HostFolder>
+      <SandboxFolder>C:\stage</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>C:\TriageSandbox\install-out</HostFolder>
+      <SandboxFolder>C:\out</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\stage\repo\evals\sandbox\inside-installer-auto.ps1','-CloseWhenDone','-SmartAppControlOff'"</Command>
+  </LogonCommand>
+</Configuration>

@@ -60,3 +60,12 @@ The acceptance run for the installer (docs/05-milestones.md, M9). A release buil
    uv run python -c "from engine import journal, store; c = store.connect(r'C:\TriageSandbox\install-out\data'); print([journal.verify_chain(c, r, check_head=False) for r in ('run-1', 'run-2')])"
    ```
 5. **Close the Sandbox.** The stage and out folders are left for the owner to remove.
+
+## M9: the installer run, unattended
+The same acceptance run with no one at the keyboard. Stage as above (step 2, with `-Installer <the CI artifact's .exe>`), then open `evals\sandbox\installer-auto.wsb` (8 GB, as docs/05 asks; no network). `inside-installer-auto.ps1` does everything inside the Sandbox's own session and its own, disposable Downloads, writes `summary.txt` (one PASS or FAIL line per check, then `exit 0` only if all passed) and shuts the Sandbox down. The checks:
+1. the installer's manifest asks for no elevation (`asInvoker`); a silent install exits 0 and lands per user: under `%LOCALAPPDATA%`, one HKCU uninstall key, none in HKLM;
+2. the installed app opens its window, starts `engine-runtime\python.exe` on `%LOCALAPPDATA%\Triage` with no dev root, and its page shows "Tidy my Downloads" (read by UI Automation; a screenshot is saved as `app-window.png`); closing the app stops the engine (D62);
+3. the installed engine, started as the app starts it and driven through its own API: the first-run check reports no Ollama; a tidy-up moves files and reports acceptance (D72); undo puts every file back (same paths and sizes); a second tidy-up puts files in quarantine;
+4. the real uninstaller (not silent), answered by UI Automation inside the Sandbox: it asks the D71 question, Yes is pressed, every quarantined file is back at the top of Downloads, the program and its uninstall key are gone, and the journal is kept (copied to `data\`).
+
+UI Automation here presses buttons only inside the Sandbox, never on the host. The window check in step 2 is the one part a person sees better: `app-window.png` is the evidence.

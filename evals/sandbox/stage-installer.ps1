@@ -65,7 +65,7 @@ try {
 
 $kit = Join-Path $Stage 'repo\evals\sandbox'
 New-Item -ItemType Directory -Path $kit | Out-Null
-foreach ($name in 'copy-stage.ps1', 'inside-installer.ps1') {
+foreach ($name in 'copy-stage.ps1', 'inside-installer.ps1', 'inside-installer-auto.ps1') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $kit $name)
 }
 Set-Content -LiteralPath (Join-Path $Stage 'seed.txt') -Value $Seed -Encoding ascii
