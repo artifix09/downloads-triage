@@ -237,7 +237,24 @@ try {
     Write-Host "app $($appExe.FullName)"
 
     # --- 2. The app starts, opens its window, starts its engine -------------
+    # The Sandbox's registry names an older WebView2 version than the folder on
+    # disk (it shares the host's updated program files; try 6, D73 (1)), so
+    # the loader finds nothing. For this test only, point the app at the
+    # folder that is there. A real PC has no such mismatch.
+    $wvRoot = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
+    $registered = ((Get-WebView2) -split ' ')[-1]
+    if ($registered -and -not (Test-Path -LiteralPath (Join-Path $wvRoot "$registered\msedgewebview2.exe"))) {
+        $onDisk = Get-ChildItem -LiteralPath $wvRoot -Directory -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'msedgewebview2.exe') } |
+            Sort-Object Name -Descending | Select-Object -First 1
+        if ($onDisk) {
+            $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $onDisk.FullName
+            $Results.Add("NOTE WebView2 registered as $registered but on disk as $($onDisk.Name); the app was pointed at the folder on disk (Sandbox only)")
+            Write-Host "WebView2: registered $registered, using $($onDisk.FullName)"
+        }
+    }
     $app = Start-Process -FilePath $appExe.FullName -PassThru
+    Remove-Item Env:\WEBVIEW2_BROWSER_EXECUTABLE_FOLDER -ErrorAction SilentlyContinue
     $engineProc = $null; $window = $null
     $deadline = (Get-Date).AddSeconds(90)
     while ((Get-Date) -lt $deadline -and ($null -eq $engineProc -or $null -eq $window)) {
@@ -256,6 +273,20 @@ try {
     $bmp = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
     [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
     $bmp.Save((Join-Path $OutDir 'app-window.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+    $wvDiag = [System.Collections.Generic.List[string]]::new()
+    foreach ($root in "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application",
+                      "$env:ProgramFiles\Microsoft\EdgeWebView\Application",
+                      "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application") {
+        $wvDiag.Add("$root exists=$(Test-Path -LiteralPath $root)")
+        if (Test-Path -LiteralPath $root) {
+            Get-ChildItem -LiteralPath $root -Force | ForEach-Object {
+                $exe = Join-Path $_.FullName 'msedgewebview2.exe'
+                $wvDiag.Add("  $($_.Name) dir=$($_.PSIsContainer) msedgewebview2.exe=$(Test-Path -LiteralPath $exe)")
+            }
+        }
+    }
+    $wvDiag.Add("registered: $(Get-WebView2)")
+    $wvDiag | Set-Content -LiteralPath (Join-Path $OutDir 'webview2-diag.txt') -Encoding utf8
     if ($window) {
         $names = @(Get-Texts $window)
         $names | Set-Content -LiteralPath (Join-Path $OutDir 'app-window-texts.txt') -Encoding utf8
@@ -295,14 +326,28 @@ try {
     Check 'the engine stops when its pipe closes' ($script:Engine.WaitForExit(30000)) "exit $($script:Engine.ExitCode)"
 
     # --- 4. The real uninstaller, answered by UI Automation -----------------
-    Start-Process -FilePath $uninstallString | Out-Null
+    $t0 = Get-Date
+    $diag = [System.Collections.Generic.List[string]]::new()
+    $un = Start-Process -FilePath $uninstallString -PassThru
+    $diag.Add("started $uninstallString as pid $($un.Id)")
     $asked = $false; $pressed = [System.Collections.Generic.List[string]]::new(); $seenTexts = ''
+    $lastSnap = [datetime]::MinValue
     $deadline = (Get-Date).AddMinutes(5)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 700
         # NSIS 3 runs the uninstaller from a copy in %TEMP% named Au_.exe (older
         # versions: Un_A.exe); try 4 matched only the old name and saw nothing.
         $ids = @(Get-Process | Where-Object { $_.Name -like 'Au_*' -or $_.Name -like 'Un_*' -or $_.Name -like 'uninstall*' } | ForEach-Object Id)
+        if (((Get-Date) - $lastSnap).TotalSeconds -ge 5) {
+            $lastSnap = Get-Date
+            $new = @(Get-Process | Where-Object { try { $_.StartTime -gt $t0 } catch { $false } } |
+                ForEach-Object { "$($_.Id) $($_.Name) $($_.Path)" })
+            $diag.Add("$([int]((Get-Date) - $t0).TotalSeconds)s new processes: $($new -join '; ')")
+            $wins = @($UIA::RootElement.FindAll($Tree::Children, [System.Windows.Automation.Condition]::TrueCondition) |
+                ForEach-Object { "$($_.Current.ProcessId):$($_.Current.Name)" })
+            $diag.Add("   windows: $($wins -join '; ')")
+            if ($un.HasExited) { $diag.Add("   uninstall.exe exited $($un.ExitCode)") }
+        }
         if ($ids.Count -eq 0) { if ($pressed.Count -gt 0) { break } else { continue } }
         foreach ($w in @(Get-WindowsOf $ids)) {
             $texts = @(Get-Texts $w) -join ' | '
@@ -320,6 +365,7 @@ try {
             }
         }
     }
+    $diag | Set-Content -LiteralPath (Join-Path $OutDir 'uninstall-diag.txt') -Encoding utf8
     Check 'the uninstaller asked the D71 question' $asked "pressed: $($pressed -join ', ')"
     Start-Sleep -Seconds 3
     $afterUninstall = Save-Listing '5-after-uninstall'
