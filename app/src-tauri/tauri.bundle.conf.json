@@ -6,7 +6,7 @@
     "publisher": "Downloads Triage",
     "shortDescription": "Sorts the files in your Downloads folder, with a plan you approve and Undo.",
     "windows": {
-      "webviewInstallMode": { "type": "skip" },
+      "webviewInstallMode": { "type": "offlineInstaller", "silent": true },
       "nsis": {
         "installMode": "currentUser",
         "installerHooks": "./windows/hooks.nsh",

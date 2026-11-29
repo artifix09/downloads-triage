@@ -1,9 +1,9 @@
 """M9, D69 and D71: the installer's settings and the uninstall hook, checked
 statically, like tests/test_app_permissions.py checks the app.
 
-- Per user, no admin prompt (docs/02): NSIS in `currentUser` mode, no MSI, no
-  WebView2 bootstrapper (Windows 11 has WebView2; a bootstrapper would be a
-  download and may ask for elevation).
+- Per user, no admin prompt (docs/02): NSIS in `currentUser` mode, no MSI.
+  WebView2 comes with it, as Microsoft's offline installer, used only when
+  WebView2 is missing (D73 (1)).
 - The installer ships the packaged runtime and nothing else extra.
 - tauri.conf.json keeps the bundle off, so a plain build or `cargo test`
   never needs the runtime; only packaging/build_installer.py turns it on.
@@ -34,7 +34,11 @@ def test_the_installer_is_nsis_per_user_with_no_admin_prompt():
     assert bundle["targets"] == ["nsis"]
     nsis = bundle["windows"]["nsis"]
     assert nsis["installMode"] == "currentUser"
-    assert bundle["windows"]["webviewInstallMode"] == {"type": "skip"}
+    # D73 (1), changed 2026-11-29: Windows Sandbox's clean Windows 11 has no
+    # WebView2, and the app could not draw its page. The installer carries
+    # Microsoft's offline WebView2 installer, run only when WebView2 is
+    # missing, silently and (with no elevation) for this user only.
+    assert bundle["windows"]["webviewInstallMode"] == {"type": "offlineInstaller", "silent": True}
     assert "wix" not in bundle["windows"]
     assert nsis["installerHooks"] == "./windows/hooks.nsh"
 
