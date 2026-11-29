@@ -51,10 +51,15 @@ pub fn run() {
             }
         }))
         .manage(state)
-        .setup(move |_| {
+        .setup(move |app| {
+            let build = if cfg!(debug_assertions) {
+                launcher::Build::Debug
+            } else {
+                launcher::Build::Release { resources: app.path().resource_dir().ok() }
+            };
             std::thread::spawn(move || {
                 let env = |name: &str| std::env::var(name).ok();
-                starting.start(launcher::plan(cfg!(debug_assertions), &env));
+                starting.start(launcher::plan(build, &env));
             });
             Ok(())
         })
