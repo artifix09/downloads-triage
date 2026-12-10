@@ -11,6 +11,11 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-12-10 (session 21): the project summed up, at the owner's "continue from where we left off, and let's sum up that project".
+  - Done: `docs/09-project-summary.md`: what was built, each milestone's state and evidence, the scorecard in both modes, safety as built, and what is open and whose it is. No code changed; every figure is taken from the reports and CI runs already in this log.
+  - Tests and eval results: none run (docs only). The last CI, run 46269209814 on M9, is green.
+  - Next step: unchanged from session 20, and none of it is code: code signing (owner), then a signed Sandbox re-run with Smart App Control on; the five beta users; the M8 tester session; the reviews of #8 to #11 and #7, merged in order.
+  - Open questions: as session 20; plus model speed on 8 GB PCs (3 of 6 real-model runs within 540 s; 2 stopped by G3), for the architect.
 - 2026-11-29 (session 20, end): the M9 install run, unattended in Windows Sandbox, at the owner's "do that as well and let's complete the project".
   - Done: `evals/sandbox/inside-installer-auto.ps1`, `installer-auto.wsb` (8 GB, no network) and `keep-awake.ps1`: install, app, engine API, tidy, undo, tidy again and the real uninstaller, with no one at the keyboard; UI Automation presses buttons inside the Sandbox only. Ten tries, each kept in `C:\TriageSandbox\install-out-try<n>`. What they found: (1) Smart App Control, on in the Sandbox's image, blocks the unsigned installer outright (D73 (8)); (2) the Sandbox's WebView2 registry names an older version than its files (a Sandbox artifact; the 327 MB offline-installer build tried for it was reverted, D73 (1)); (3) my own script's bugs: a hidden desktop.ini, running from the mapped folder, the uninstaller's process name, and NSIS buttons appearing as panes. A host sleep spoiled try 6.
   - Tests and eval results: try 10, CI installer `4ff00fde437161cdadcbed50e84809a6c7e060e1445eb9b3e51ff693ac4fdb89` (run 46269209814, green: Windows 2001 passed, Ubuntu 1979 passed): 27 checks pass, one FAIL (Smart App Control), two NOTEs (Smart App Control switched off and the WebView2 folder pointer, Sandbox only). Evidence: `docs/evidence/m9/`. Both runs' journal chains verify on the host.
