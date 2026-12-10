@@ -4,7 +4,7 @@ Windows releases of Downloads Triage are to be signed through the SignPath Found
 
 Once accepted, every signed release carries this line:
 
-> Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+> Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
 
 ## What gets signed
 Only files built by this repository's GitHub Actions workflow, from source in this repository:
@@ -15,10 +15,11 @@ Only files built by this repository's GitHub Actions workflow, from source in th
 Nothing is signed from a developer's PC, and nothing proprietary is shipped. Every bundled component is open source.
 
 ## Team roles
-| Role | Who |
-|---|---|
-| Committers and reviewers | [Members of this repository](https://github.com/artifix09/downloads-triage/graphs/contributors) |
-| Approvers (approve each signing request) | [@artifix09](https://github.com/artifix09) |
+| Role | What it means | Who |
+|---|---|---|
+| Authors | Trusted committers | [@artifix09](https://github.com/artifix09) |
+| Reviewers | Review every change from anyone who is not an author (pull requests) | [@artifix09](https://github.com/artifix09) |
+| Approvers | Approve each signing request by hand; every release is approved | [@artifix09](https://github.com/artifix09) |
 
 Everyone in these roles uses multi-factor authentication on GitHub and on SignPath.
 

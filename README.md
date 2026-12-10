@@ -4,7 +4,7 @@ A Windows desktop app that tidies the loose files in your Downloads folder, and 
 
 A model proposes a plan: by default a free local model on your own PC, or just the built-in rules. You review the plan and approve it. Then a separate executor, with no AI in it, does the moves. Every step is written to a journal, and every move can be undone.
 
-Open source under the [MIT license](LICENSE). **Status: beta, not yet released.** The installer is unsigned for now, so Windows Smart App Control blocks it; see the [code signing policy](CODE_SIGNING_POLICY.md).
+Open source under the [MIT license](LICENSE). **Status: beta, not yet released.** The installer is unsigned for now, so Windows Smart App Control blocks it; see the [Code signing policy](CODE_SIGNING_POLICY.md).
 
 ## What it does, and what it never does
 - It sorts your files into Important (ID, Finance, Education, Legal, Medical, Work), Documents, Images, Video and Audio, Installers, Archives, Other and Needs your look. Junk goes to a `_Quarantine` folder.
