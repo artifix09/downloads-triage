@@ -11,6 +11,127 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-28 (session 19): M8 pushed and pull request #10 opened (based on `m7-engine-api`), at the owner's choice before the tester session. CI's first run failed one test per OS; fixed with D66; CI green. Then D67, plain words, at the owner's direction to decide.
+  - Date: 2026-11-28
+  - Milestone: M8, the desktop app.
+  - Done:
+    - PR #10 opened with the M8 report as its description.
+    - CI `46137575107` on `b52617a`: both app jobs green (the host's first Linux build); tests failed one lifecycle test each. windows-latest: an open `/events` stream kept the engine alive past 30 s after its pipe closed. ubuntu-latest: the test's teardown called `communicate()` on a closed stdin.
+    - `f559c4a`, tests first: D66, open streams end by themselves when the engine is stopping (0.5 s, was 3.5 s by cancellation), and a 15 s backstop that writes thread stacks, releases Ollama and exits with code 3. The teardown fixed.
+    - `6a6dd11`, tests first: D67, reasons in plain words with the records under Details (M8 question 2). Vitest 73 (47 before); the drift check against the engine's rule and detector ids. Seen in the real app on a seed 1729 fixture: 17 distinct sentences, none from the fallback. Closing the app left no engine running.
+  - Tests and eval results: locally 1948 passed, 4 skipped; Rust 29. CI `46140591103` on `f559c4a`: all four jobs green (Windows 1948 passed, 4 skipped; Ubuntu 1926 passed, 26 skipped; app 27 + 2 Rust on each). No scorecard: nothing in classifying or applying changed.
+  - Next step: the tester session (`docs/m8-tester-script.md`), the owner's to run; the reviews of #8, #9 and #10.
+  - Open questions: who tests, and when (the M8 report's heading 9). D66 and D67 for the architect to confirm. The cause of the windows-latest hang was not seen; if the backstop ever fires, its stack dump will show it.
+- 2026-11-28 (session 18): M8 built and the report written (below), tests first. Local only, on `m8-desktop-app`; not pushed.
+  - Date: 2026-11-28
+  - Milestone: M8, the desktop app.
+  - Done:
+    - `df4d98b` the brief and D60 to D65 (D60 by the owner: dependencies and toolchain; D61 to D65 decided by Claude Code at the owner's direction);
+    - `90215a4` the engine's `GET /history/<run>` (D64) and `--watch-stdin` (D62);
+    - `84b275a` the app, its host, its tests and its CI job;
+    - `8b051a0` two fixes found by running the real app.
+    - Toolchain installed for the current user: pnpm 12.23.0 and Rust 1.100.1 (rustup). VS 2022 Build Tools (C++, Windows SDK 10.0.26100) with the owner's admin prompt.
+  - Tests and eval results: Python: 1944 passed, 4 skipped (the full suite, 14 min 54 s, at 8b051a0). Web: 47 vitest tests. Rust: 29 (27 unit and permission, 2 end to end). The real app was driven on a fixture: 539 applied, 539 restored (heading 3).
+  - Next step: the tester session (`docs/m8-tester-script.md`), the owner's to run; push and open the M8 pull request when the owner says so; CI on both platforms.
+  - Open questions: the report's heading 9.
+
+### M8 milestone report
+## 1. Milestone
+
+M8, the desktop app. Branch `m8-desktop-app`, from `docs/briefs/M8-brief.md` and D60 to D65. It was cut from `m7-engine-api`, because #8 (M6) and #9 (M7) are not merged, so until they land it carries their commits. The PM is away. The owner approved the dependencies and the toolchain (D60), and directed Claude Code to make the remaining design decisions (D61 to D65), which the architect confirms at review.
+
+## 2. What was built
+
+- **The page** (`app/src`, React 19, TypeScript, Vite):
+  - Six screens (D65):
+    - Home: one button; the mode; a finish-or-undo banner;
+    - Progress: the stage and a file count from the live event stream, with Stop;
+    - Plan review: grouped by category, folded when over 30 lines; keep, move (with an Important sub-folder) or quarantine per line, in at most 3 rounds; approve by plan id and digest; G7's dialog; Cancel;
+    - Done: what moved, Undo, and Undo's own result;
+    - History: runs, each line's outcome, Why?, Undo of a run or of chosen lines;
+    - Settings: the mode, with `small` shown and not offered (D59); the keep list and rules read-only (D57).
+  - Every word is in `strings.ts`.
+  - `bridge.ts` is the only module that calls the host.
+  - `names.tsx` shows a file name as isolated text, with every control, bidi and zero-width character as a visible `⟨U+XXXX⟩` mark (D63).
+- **The host** (`app/src-tauri`, Tauri 2.12):
+  - `launcher.rs` (D62): a debug build runs `uv run --offline python -m engine.api.server --dev-root … --data … --watch-stdin` from the repository. It does so only when `TRIAGE_DEV_ROOT` and `TRIAGE_DEV_DATA` both name folders inside the temporary folder, and otherwise refuses with the reason. A release build starts nothing until M9.
+  - `handshake.rs` accepts exactly `ready <port> <token>`.
+  - `secret.rs`: the token, whose `Debug` hides it.
+  - `endpoints.rs`: one fixed method and path per call. Ids, digests, actions, modes and choices are checked before anything is sent.
+  - `client.rs`: `http://127.0.0.1:<port>` only, no proxy, no redirects, the token in the header only. It also reads the event stream.
+  - `commands.rs`: 15 commands, one per endpoint plus `engine_info` and `follow_events`. Events are passed on with the D52 fields only.
+  - `lib.rs` adds the official single-instance plugin, so a second copy brings the first window forward and never starts a second engine. On exit, the host closes the engine's pipe.
+  - `capabilities/main.json` grants the 15 commands and nothing else.
+  - `tauri.conf.json`:
+    - a CSP with no network source (`connect-src ipc: http://ipc.localhost`);
+    - no global Tauri object, a frozen prototype, the asset protocol off;
+    - no bundle (M9).
+  - `windows-app-manifest.xml` is linked into every binary (heading 6).
+- **The engine**:
+  - `GET /history/<run>` (D64): the shown plan's lines, labelled as `/plan` labels them, each with its outcome from the executor's own entries.
+  - `--watch-stdin` (D62): the engine stops when its standard input closes.
+- **CI**: an `app` job on windows-latest and ubuntu-latest, running pnpm install (frozen), the type-check, vitest, the page build and `cargo test --locked`.
+- `docs/m8-tester-script.md`: the session the owner runs with a tester.
+
+## 3. Acceptance checks
+
+| Check | Verdict | Evidence |
+|---|---|---|
+| docs/05: a non-technical tester completes tidy, approve and undo with no help | **not yet run** | Needs a person who has never seen the app; the owner runs `docs/m8-tester-script.md` on the developer build and a generated fixture. Claude Code's own run of the same flow (below) is not this check |
+| docs/05: the app cannot read files on its own (Tauri permission test) | **pass** | `app/src-tauri/src/permission_tests.rs` (5) builds the app on Tauri's mock runtime with its real config and capabilities. The app's `engine_info` passes. Refused by the access control ("not allowed" or "not found"): fs read_file, read_text_file, read_dir, write_file and remove; shell execute, spawn and open; http fetch; opener open_path and open_url; dialog open; process exit; core path, event, webview, window, app and resources calls; five unknown commands; any command from `https://example.com`, `http://127.0.0.1:8000` or `http://tauri.localhost.evil.example`. `tests/test_app_permissions.py` (10) checks: the capability; the two dependency lists; the CSP; that only `bridge.ts` calls the host and nothing calls `fetch` or a socket; no markup from text; every name through SafeName; the host's paths equal the engine's routes; one program started; the token read only for the header |
+| CI is green on windows-latest and ubuntu-latest | **pass** | Run `46140591103` on `f559c4a` (PR #10): tests (windows-latest) 1948 passed, 4 skipped; tests (ubuntu-latest) 1926 passed, 26 skipped; app (windows-latest) and app (ubuntu-latest) each typecheck, vitest, page build, and Rust 27 + 2 passed, so the host compiles and drives the real engine on Linux too. The first run, `46137575107` on `b52617a`, failed one lifecycle test on each OS; fixed in `f559c4a` (D66, heading 6) |
+| Brief: the host drives the real engine end to end | **pass** | `app/src-tauri/tests/engine_e2e.rs::tidy_edit_approve_follow_explain_and_undo_through_the_host`. It launches the real engine through the launcher on a temporary fixture, in rule-only mode, and runs: start; the plan, with the U+202E name arriving unchanged and labelled untrusted; an edit; the stale plan's approval refused (409); approve; events with no name, `input` or `output`; history outcomes; Why?; undo. Every file comes back byte for byte, and the engine is gone after `shut_down` |
+| Brief: the web screens | **pass** | `app/src/test/screens.test.tsx` (29), `names.test.tsx` (13), `app.test.tsx` (6), `plain.test.ts` (25, D67); `tests/test_app_plain_words.py` (2) |
+| Brief: the engine changes | **pass** | `tests/test_api_history.py` (10), `tests/test_api_lifecycle.py` (4) |
+| The real app, driven on a fixture (not a docs/05 check) | **pass** | Run by Claude Code with Windows UI Automation. Fixture: seed 1729 in the temporary folder; the build: `tauri build --debug --no-bundle` (production CSP, built page). Steps and results: Settings to rule-only; Tidy; progress counted moves live; the plan; Approve gave 539 applied and 1 refused (the fixture's link out of the root); Done; Undo gave 539 restored, 0 left alone, chain intact, all 539 files loose in the root again; Cancel gave "Nothing was moved."; History and Why? showed the line's full record; killing the app with Stop-Process and closing its window each left no `uv` or `python` running. Screenshots are in the session's scratchpad, not the repository |
+
+## 4. Eval scorecard
+
+M8 changes nothing in scanning, classifying, validating or applying, so no scorecard was re-run. M7's API scorecards (10/10 on both seeds) stand for the engine the app drives. The real app's own rule-only run on seed 1729 applied 539 files and restored all 539, the same count as M7's API run.
+
+## 5. Guards touched
+
+None changed in the engine. Shown in the app:
+- **G7:** asks a second time in a dialog, and the answer is sent as `second_confirmation` true or false (`screens.test.tsx`: "G7 asks a second time…", "G7's No is sent as a refusal, not as silence").
+- **G8:** names reach the page only as `untrusted_name`, and are rendered inert (D63).
+- **G5, D55:** a refused edit shows the engine's reason and leaves the plan as shown ("a refused change says why…").
+- **D52:** events reach the page with the five fields only (`commands::tests::only_the_d52_fields_reach_the_page`).
+
+## 6. Deviations
+
+1. **The engine changed in M8:** `GET /history/<run>` (D64) and `--watch-stdin` (D62). The brief named both.
+2. **`tests/test_write_boundary.py::test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop` was changed.** The server object is now held in a name for the stdin watcher. The test follows that name to its single assignment, which must be `uvicorn.Server(...)`, so it is no weaker.
+3. **The Windows manifest (Common Controls v6) is linked into every binary from build.rs**, not embedded by tauri-build into the app alone. Without it the Rust test executables do not start on Windows (`STATUS_ENTRYPOINT_NOT_FOUND`). It also asks for `asInvoker`, so no admin prompt (docs/02).
+4. **Plans over 30 lines open folded by category** (Needs your look and Quarantine open). D65 said "grouped by category"; the fold was added after the real 540-line plan was a wall of change boxes.
+5. **The window is 900x640 and centred.** At 980x760 it was taller than this PC's screen at its scaling, which hid the pinned Approve bar behind the taskbar. Commit `8b051a0` calls the screen "1080p at 300%"; the screen's real size was not measured. What was seen is the 980x760 window drawn at 2976x2200 pixels, running under the taskbar.
+6. **D66, added after the first CI run.** On windows-latest, with `/events` open, the engine was still alive 30 s after its pipe closed. Locally it stopped in 3.5 s, but only because uvicorn's graceful-shutdown timeout cancelled the stream. Now the watcher sets a `stopping` event that open streams check at each poll, so they end by themselves: about 0.5 s, nothing on stderr, in 20 of 20 local runs. If the engine is still running 15 s later, it writes every thread's stack to stderr, releases any Ollama it started and exits with code 3. The CI cause itself was not seen; the backstop leaves that evidence if it recurs. The Ubuntu failure was the test's own teardown (`communicate()` after closing stdin raises on POSIX), also fixed.
+7. **D67, plain words, added before the tester session** (answers question 2). Each line shows one sentence built from its structured fields through fixed tables, such as "Looks like a medical report, so it goes to Important/Medical."; a rule's record and History's full Why? record are folded under Details. Seen in the real app on seed 1729 (rule-only): all 17 distinct sentences on the 540-line plan came from a specific rule, none from the fallback. History's Why? was not seen in the real app; the visual check stopped when another window came to the front, and it is covered by `screens.test.tsx` only.
+
+## 7. New dependencies
+
+D60, approved by the owner on 2026-11-28. Pinned:
+- Web: react and react-dom 19.3.1, typescript 7.0.2, @tauri-apps/api 2.12.5, @tauri-apps/cli 2.12.6, vite 8.4.0, @vitejs/plugin-react 6.3.0, @types/react 19.3.3, @types/react-dom 19.3.0, vitest 5.1.2, jsdom 31.0.1, @testing-library/react 16.3.3 (`app/pnpm-lock.yaml`).
+- Rust: tauri 2.12.7, tauri-build 2.7.6, tauri-plugin-single-instance 2.5.5, serde 1, serde_json 1, ureq 3.5.2 with default features off (`app/src-tauri/Cargo.lock`).
+
+## 8. Known gaps and risks
+
+1. The tester check has not been run, so M8's first acceptance check is open.
+2. ~~CI has not run.~~ Closed: green on both platforms (heading 3). Only the host's tests and a debug build were run on Linux; the app was not opened there.
+3. ~~If the engine ever ignored its closed pipe, the host's fallback kill would reach `uv`.~~ Narrowed by D66: the engine ends itself 15 s after its pipe closes, whatever else is stuck. The host's fallback still reaches `uv`; M9's packaged engine is one process. Why the engine hung on windows-latest is still unknown.
+4. ~~Words a non-technical person may not understand.~~ Addressed by D67: plain sentences lead, and the records with rule ids, guard ids and full paths are folded under Details. Whether the sentences work for a person is for the tester session to show. Other wording (Settings' keep list and saved rules, error messages from the engine) is unchanged.
+5. The page asks for `/history` every 500 ms while it is open, all on loopback.
+6. The generated Android and iOS icon folders are on disk but ignored by git: deleting them was refused in this session.
+7. Accessibility has not been audited. Buttons and inputs have labels, focus is visible, and motion respects the system setting.
+
+## 9. Open questions for the owner or the architect
+
+1. Who is the tester, and when? The session takes about 30 minutes with the script.
+2. ~~Should Why? and the rule reasons be put in plain words?~~ Decided by Claude Code at the owner's direction: yes, D67, for the architect to confirm.
+
+## 10. Next step
+
+Pushed before the tester session, at the owner's choice, so the Linux build was tried early: PR #10, based on `m7-engine-api` while #9 is open; CI green. Next: the tester session; then the reviews of #8, #9 and #10. Then M9: the packaged engine, the installer, and the first-run Ollama check.
+
 - 2026-11-28 (session 17, continued): M7 built, the report written (below), two gaps closed, and the branch pushed at the owner's word ("do the best you can and push it").
   - Date: 2026-11-28
   - Milestone: M7, the engine API.
