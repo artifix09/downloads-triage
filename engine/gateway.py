@@ -56,6 +56,14 @@ MODEL_DOWN = "model_down"
 RETRY_SECONDS = 5.0
 
 
+class StopRequested(Exception):
+    """The person pressed Stop while the model was being asked (M7 B.2).
+
+    Not a failure of the model, so it is never retried and never journaled as
+    "model down": the caller journals the stop itself.
+    """
+
+
 class ModelDown(Exception):
     """The model could not be reached twice. The run stops, having changed nothing."""
 
@@ -113,6 +121,8 @@ def ask(session, payload, *, model, endpoint=LOCAL_ENDPOINT, sleep=None, outboun
 def _asked_once_or_twice(session, payload, model, sleep):
     try:
         return model(payload)
+    except StopRequested:
+        raise
     except Exception as first:  # noqa: BLE001 - every failure is "down" here
         journal.append(
             session.conn,

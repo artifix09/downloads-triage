@@ -266,6 +266,15 @@ CREATE TABLE IF NOT EXISTS keep_list (
     PRIMARY KEY (root, match_kind, pattern)
 );
 
+-- M7: the person's settings, per root. Only the names in SETTINGS exist.
+CREATE TABLE IF NOT EXISTS settings (
+    root       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (root, name)
+);
+
 CREATE TABLE IF NOT EXISTS quarantine_entries (
     run_id           TEXT NOT NULL REFERENCES runs(run_id),
     original_path    TEXT NOT NULL,
@@ -333,6 +342,16 @@ def create_run(conn, run_id, root, started_at=None):
 
 def get_run(conn, run_id):
     return _one(conn, "SELECT * FROM runs WHERE run_id = ?", (run_id,))
+
+
+def list_runs(conn, root):
+    """Every run on this root, newest first (M7, GET /history)."""
+    return _many(
+        conn,
+        "SELECT run_id, started_at, finished_at, status FROM runs WHERE root = ?"
+        " ORDER BY started_at DESC, run_id DESC",
+        (str(root),),
+    )
 
 
 def set_run_status(conn, run_id, status, finished_at=None):
@@ -712,6 +731,31 @@ def keep_row(conn, root, *, match_kind, pattern, created_at=None):
         "INSERT OR IGNORE INTO keep_list (root, match_kind, pattern, created_at)"
         " VALUES (?, ?, ?, ?)",
         (str(root), match_kind, pattern, created_at or now()),
+    )
+    conn.commit()
+
+
+# M7: the settings that exist, and their defaults. Nothing else can be stored:
+# not the root, not a guard number, not rename_enabled (D9, D51).
+SETTINGS = {"mode": "local"}
+
+
+def get_setting(conn, root, name):
+    if name not in SETTINGS:
+        raise KeyError(name)
+    row = _one(conn, "SELECT value FROM settings WHERE root = ? AND name = ?",
+               (str(root), name))
+    return row["value"] if row else SETTINGS[name]
+
+
+def set_setting(conn, root, name, value):
+    if name not in SETTINGS:
+        raise KeyError(name)
+    conn.execute(
+        "INSERT INTO settings (root, name, value, updated_at) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT (root, name) DO UPDATE SET value = excluded.value,"
+        " updated_at = excluded.updated_at",
+        (str(root), name, str(value), now()),
     )
     conn.commit()
 

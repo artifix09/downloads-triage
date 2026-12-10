@@ -11,6 +11,249 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-11-28 (session 19): M8 pushed and pull request #10 opened (based on `m7-engine-api`), at the owner's choice before the tester session. CI's first run failed one test per OS; fixed with D66; CI green. Then D67, plain words, at the owner's direction to decide.
+  - Date: 2026-11-28
+  - Milestone: M8, the desktop app.
+  - Done:
+    - PR #10 opened with the M8 report as its description.
+    - CI `46137575107` on `b52617a`: both app jobs green (the host's first Linux build); tests failed one lifecycle test each. windows-latest: an open `/events` stream kept the engine alive past 30 s after its pipe closed. ubuntu-latest: the test's teardown called `communicate()` on a closed stdin.
+    - `f559c4a`, tests first: D66, open streams end by themselves when the engine is stopping (0.5 s, was 3.5 s by cancellation), and a 15 s backstop that writes thread stacks, releases Ollama and exits with code 3. The teardown fixed.
+    - `6a6dd11`, tests first: D67, reasons in plain words with the records under Details (M8 question 2). Vitest 73 (47 before); the drift check against the engine's rule and detector ids. Seen in the real app on a seed 1729 fixture: 17 distinct sentences, none from the fallback. Closing the app left no engine running.
+  - Tests and eval results: locally 1948 passed, 4 skipped; Rust 29. CI `46140591103` on `f559c4a`: all four jobs green (Windows 1948 passed, 4 skipped; Ubuntu 1926 passed, 26 skipped; app 27 + 2 Rust on each). No scorecard: nothing in classifying or applying changed.
+  - Next step: the tester session (`docs/m8-tester-script.md`), the owner's to run; the reviews of #8, #9 and #10.
+  - Open questions: who tests, and when (the M8 report's heading 9). D66 and D67 for the architect to confirm. The cause of the windows-latest hang was not seen; if the backstop ever fires, its stack dump will show it.
+- 2026-11-28 (session 18): M8 built and the report written (below), tests first. Local only, on `m8-desktop-app`; not pushed.
+  - Date: 2026-11-28
+  - Milestone: M8, the desktop app.
+  - Done:
+    - `df4d98b` the brief and D60 to D65 (D60 by the owner: dependencies and toolchain; D61 to D65 decided by Claude Code at the owner's direction);
+    - `90215a4` the engine's `GET /history/<run>` (D64) and `--watch-stdin` (D62);
+    - `84b275a` the app, its host, its tests and its CI job;
+    - `8b051a0` two fixes found by running the real app.
+    - Toolchain installed for the current user: pnpm 12.23.0 and Rust 1.100.1 (rustup). VS 2022 Build Tools (C++, Windows SDK 10.0.26100) with the owner's admin prompt.
+  - Tests and eval results: Python: 1944 passed, 4 skipped (the full suite, 14 min 54 s, at 8b051a0). Web: 47 vitest tests. Rust: 29 (27 unit and permission, 2 end to end). The real app was driven on a fixture: 539 applied, 539 restored (heading 3).
+  - Next step: the tester session (`docs/m8-tester-script.md`), the owner's to run; push and open the M8 pull request when the owner says so; CI on both platforms.
+  - Open questions: the report's heading 9.
+
+### M8 milestone report
+## 1. Milestone
+
+M8, the desktop app. Branch `m8-desktop-app`, from `docs/briefs/M8-brief.md` and D60 to D65. It was cut from `m7-engine-api`, because #8 (M6) and #9 (M7) are not merged, so until they land it carries their commits. The PM is away. The owner approved the dependencies and the toolchain (D60), and directed Claude Code to make the remaining design decisions (D61 to D65), which the architect confirms at review.
+
+## 2. What was built
+
+- **The page** (`app/src`, React 19, TypeScript, Vite):
+  - Six screens (D65):
+    - Home: one button; the mode; a finish-or-undo banner;
+    - Progress: the stage and a file count from the live event stream, with Stop;
+    - Plan review: grouped by category, folded when over 30 lines; keep, move (with an Important sub-folder) or quarantine per line, in at most 3 rounds; approve by plan id and digest; G7's dialog; Cancel;
+    - Done: what moved, Undo, and Undo's own result;
+    - History: runs, each line's outcome, Why?, Undo of a run or of chosen lines;
+    - Settings: the mode, with `small` shown and not offered (D59); the keep list and rules read-only (D57).
+  - Every word is in `strings.ts`.
+  - `bridge.ts` is the only module that calls the host.
+  - `names.tsx` shows a file name as isolated text, with every control, bidi and zero-width character as a visible `⟨U+XXXX⟩` mark (D63).
+- **The host** (`app/src-tauri`, Tauri 2.12):
+  - `launcher.rs` (D62): a debug build runs `uv run --offline python -m engine.api.server --dev-root … --data … --watch-stdin` from the repository. It does so only when `TRIAGE_DEV_ROOT` and `TRIAGE_DEV_DATA` both name folders inside the temporary folder, and otherwise refuses with the reason. A release build starts nothing until M9.
+  - `handshake.rs` accepts exactly `ready <port> <token>`.
+  - `secret.rs`: the token, whose `Debug` hides it.
+  - `endpoints.rs`: one fixed method and path per call. Ids, digests, actions, modes and choices are checked before anything is sent.
+  - `client.rs`: `http://127.0.0.1:<port>` only, no proxy, no redirects, the token in the header only. It also reads the event stream.
+  - `commands.rs`: 15 commands, one per endpoint plus `engine_info` and `follow_events`. Events are passed on with the D52 fields only.
+  - `lib.rs` adds the official single-instance plugin, so a second copy brings the first window forward and never starts a second engine. On exit, the host closes the engine's pipe.
+  - `capabilities/main.json` grants the 15 commands and nothing else.
+  - `tauri.conf.json`:
+    - a CSP with no network source (`connect-src ipc: http://ipc.localhost`);
+    - no global Tauri object, a frozen prototype, the asset protocol off;
+    - no bundle (M9).
+  - `windows-app-manifest.xml` is linked into every binary (heading 6).
+- **The engine**:
+  - `GET /history/<run>` (D64): the shown plan's lines, labelled as `/plan` labels them, each with its outcome from the executor's own entries.
+  - `--watch-stdin` (D62): the engine stops when its standard input closes.
+- **CI**: an `app` job on windows-latest and ubuntu-latest, running pnpm install (frozen), the type-check, vitest, the page build and `cargo test --locked`.
+- `docs/m8-tester-script.md`: the session the owner runs with a tester.
+
+## 3. Acceptance checks
+
+| Check | Verdict | Evidence |
+|---|---|---|
+| docs/05: a non-technical tester completes tidy, approve and undo with no help | **not yet run** | Needs a person who has never seen the app; the owner runs `docs/m8-tester-script.md` on the developer build and a generated fixture. Claude Code's own run of the same flow (below) is not this check |
+| docs/05: the app cannot read files on its own (Tauri permission test) | **pass** | `app/src-tauri/src/permission_tests.rs` (5) builds the app on Tauri's mock runtime with its real config and capabilities. The app's `engine_info` passes. Refused by the access control ("not allowed" or "not found"): fs read_file, read_text_file, read_dir, write_file and remove; shell execute, spawn and open; http fetch; opener open_path and open_url; dialog open; process exit; core path, event, webview, window, app and resources calls; five unknown commands; any command from `https://example.com`, `http://127.0.0.1:8000` or `http://tauri.localhost.evil.example`. `tests/test_app_permissions.py` (10) checks: the capability; the two dependency lists; the CSP; that only `bridge.ts` calls the host and nothing calls `fetch` or a socket; no markup from text; every name through SafeName; the host's paths equal the engine's routes; one program started; the token read only for the header |
+| CI is green on windows-latest and ubuntu-latest | **pass** | Run `46140591103` on `f559c4a` (PR #10): tests (windows-latest) 1948 passed, 4 skipped; tests (ubuntu-latest) 1926 passed, 26 skipped; app (windows-latest) and app (ubuntu-latest) each typecheck, vitest, page build, and Rust 27 + 2 passed, so the host compiles and drives the real engine on Linux too. The first run, `46137575107` on `b52617a`, failed one lifecycle test on each OS; fixed in `f559c4a` (D66, heading 6) |
+| Brief: the host drives the real engine end to end | **pass** | `app/src-tauri/tests/engine_e2e.rs::tidy_edit_approve_follow_explain_and_undo_through_the_host`. It launches the real engine through the launcher on a temporary fixture, in rule-only mode, and runs: start; the plan, with the U+202E name arriving unchanged and labelled untrusted; an edit; the stale plan's approval refused (409); approve; events with no name, `input` or `output`; history outcomes; Why?; undo. Every file comes back byte for byte, and the engine is gone after `shut_down` |
+| Brief: the web screens | **pass** | `app/src/test/screens.test.tsx` (29), `names.test.tsx` (13), `app.test.tsx` (6), `plain.test.ts` (25, D67); `tests/test_app_plain_words.py` (2) |
+| Brief: the engine changes | **pass** | `tests/test_api_history.py` (10), `tests/test_api_lifecycle.py` (4) |
+| The real app, driven on a fixture (not a docs/05 check) | **pass** | Run by Claude Code with Windows UI Automation. Fixture: seed 1729 in the temporary folder; the build: `tauri build --debug --no-bundle` (production CSP, built page). Steps and results: Settings to rule-only; Tidy; progress counted moves live; the plan; Approve gave 539 applied and 1 refused (the fixture's link out of the root); Done; Undo gave 539 restored, 0 left alone, chain intact, all 539 files loose in the root again; Cancel gave "Nothing was moved."; History and Why? showed the line's full record; killing the app with Stop-Process and closing its window each left no `uv` or `python` running. Screenshots are in the session's scratchpad, not the repository |
+
+## 4. Eval scorecard
+
+M8 changes nothing in scanning, classifying, validating or applying, so no scorecard was re-run. M7's API scorecards (10/10 on both seeds) stand for the engine the app drives. The real app's own rule-only run on seed 1729 applied 539 files and restored all 539, the same count as M7's API run.
+
+## 5. Guards touched
+
+None changed in the engine. Shown in the app:
+- **G7:** asks a second time in a dialog, and the answer is sent as `second_confirmation` true or false (`screens.test.tsx`: "G7 asks a second time…", "G7's No is sent as a refusal, not as silence").
+- **G8:** names reach the page only as `untrusted_name`, and are rendered inert (D63).
+- **G5, D55:** a refused edit shows the engine's reason and leaves the plan as shown ("a refused change says why…").
+- **D52:** events reach the page with the five fields only (`commands::tests::only_the_d52_fields_reach_the_page`).
+
+## 6. Deviations
+
+1. **The engine changed in M8:** `GET /history/<run>` (D64) and `--watch-stdin` (D62). The brief named both.
+2. **`tests/test_write_boundary.py::test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop` was changed.** The server object is now held in a name for the stdin watcher. The test follows that name to its single assignment, which must be `uvicorn.Server(...)`, so it is no weaker.
+3. **The Windows manifest (Common Controls v6) is linked into every binary from build.rs**, not embedded by tauri-build into the app alone. Without it the Rust test executables do not start on Windows (`STATUS_ENTRYPOINT_NOT_FOUND`). It also asks for `asInvoker`, so no admin prompt (docs/02).
+4. **Plans over 30 lines open folded by category** (Needs your look and Quarantine open). D65 said "grouped by category"; the fold was added after the real 540-line plan was a wall of change boxes.
+5. **The window is 900x640 and centred.** At 980x760 it was taller than this PC's screen at its scaling, which hid the pinned Approve bar behind the taskbar. Commit `8b051a0` calls the screen "1080p at 300%"; the screen's real size was not measured. What was seen is the 980x760 window drawn at 2976x2200 pixels, running under the taskbar.
+6. **D66, added after the first CI run.** On windows-latest, with `/events` open, the engine was still alive 30 s after its pipe closed. Locally it stopped in 3.5 s, but only because uvicorn's graceful-shutdown timeout cancelled the stream. Now the watcher sets a `stopping` event that open streams check at each poll, so they end by themselves: about 0.5 s, nothing on stderr, in 20 of 20 local runs. If the engine is still running 15 s later, it writes every thread's stack to stderr, releases any Ollama it started and exits with code 3. The CI cause itself was not seen; the backstop leaves that evidence if it recurs. The Ubuntu failure was the test's own teardown (`communicate()` after closing stdin raises on POSIX), also fixed.
+7. **D67, plain words, added before the tester session** (answers question 2). Each line shows one sentence built from its structured fields through fixed tables, such as "Looks like a medical report, so it goes to Important/Medical."; a rule's record and History's full Why? record are folded under Details. Seen in the real app on seed 1729 (rule-only): all 17 distinct sentences on the 540-line plan came from a specific rule, none from the fallback. History's Why? was not seen in the real app; the visual check stopped when another window came to the front, and it is covered by `screens.test.tsx` only.
+
+## 7. New dependencies
+
+D60, approved by the owner on 2026-11-28. Pinned:
+- Web: react and react-dom 19.3.1, typescript 7.0.2, @tauri-apps/api 2.12.5, @tauri-apps/cli 2.12.6, vite 8.4.0, @vitejs/plugin-react 6.3.0, @types/react 19.3.3, @types/react-dom 19.3.0, vitest 5.1.2, jsdom 31.0.1, @testing-library/react 16.3.3 (`app/pnpm-lock.yaml`).
+- Rust: tauri 2.12.7, tauri-build 2.7.6, tauri-plugin-single-instance 2.5.5, serde 1, serde_json 1, ureq 3.5.2 with default features off (`app/src-tauri/Cargo.lock`).
+
+## 8. Known gaps and risks
+
+1. The tester check has not been run, so M8's first acceptance check is open.
+2. ~~CI has not run.~~ Closed: green on both platforms (heading 3). Only the host's tests and a debug build were run on Linux; the app was not opened there.
+3. ~~If the engine ever ignored its closed pipe, the host's fallback kill would reach `uv`.~~ Narrowed by D66: the engine ends itself 15 s after its pipe closes, whatever else is stuck. The host's fallback still reaches `uv`; M9's packaged engine is one process. Why the engine hung on windows-latest is still unknown.
+4. ~~Words a non-technical person may not understand.~~ Addressed by D67: plain sentences lead, and the records with rule ids, guard ids and full paths are folded under Details. Whether the sentences work for a person is for the tester session to show. Other wording (Settings' keep list and saved rules, error messages from the engine) is unchanged.
+5. The page asks for `/history` every 500 ms while it is open, all on loopback.
+6. The generated Android and iOS icon folders are on disk but ignored by git: deleting them was refused in this session.
+7. Accessibility has not been audited. Buttons and inputs have labels, focus is visible, and motion respects the system setting.
+
+## 9. Open questions for the owner or the architect
+
+1. Who is the tester, and when? The session takes about 30 minutes with the script.
+2. ~~Should Why? and the rule reasons be put in plain words?~~ Decided by Claude Code at the owner's direction: yes, D67, for the architect to confirm.
+
+## 10. Next step
+
+Pushed before the tester session, at the owner's choice, so the Linux build was tried early: PR #10, based on `m7-engine-api` while #9 is open; CI green. Next: the tester session; then the reviews of #8, #9 and #10. Then M9: the packaged engine, the installer, and the first-run Ollama check.
+
+- 2026-11-28 (session 17, continued): M7 built, the report written (below), two gaps closed, and the branch pushed at the owner's word ("do the best you can and push it").
+  - Date: 2026-11-28
+  - Milestone: M7, the engine API.
+  - Done: steps 3 to 8 and the acceptance test: `f236d67` edit (D55, D56), `c097360` Stop (B.2), `5179e74` /events (D52), `0dae1c7` Ollama started by the engine (D54), `9949299` settings show the keep list and saved rules read-only (D57, the owner's answer today), `1934638` crash recovery over the API (B.3) and the root resolved once, `872ac93` the end-to-end API run against the eval runner, `e878fb0` two more security checks, `0a02f7a` concurrent journal appends and forged tool-loop rule ids (report heading 8, gaps 2 and 5).
+  - Tests and eval results: full suite, Windows, Git Bash, on `0a02f7a`: **1920 passed, 4 skipped** (692.5 s), nothing deselected (on `e878fb0`: 1917 passed, 4 skipped). 144 M7 tests in 8 files, and 3 more in `test_journal.py` and `test_validate.py`. The API run with the good mock scores 10/10 on both seeds, line for line the eval runner's scorecard.
+  - Next step: the review of #8 and #9 (CI green on #9, run 46070090860 on `171f11c`). D58 and D59 recorded at the owner's direction to decide; no questions open.
+  - Open questions: the report's heading 9.
+
+### M7 milestone report
+## 1. Milestone
+
+M7, the engine API. Branch `m7-engine-api`, from `docs/briefs/M7-brief.md` and D49 to D57. Cut from `m6-windows` because #8 is not merged, so it carries M6's commits until #8 lands. The PM is away; the owner answered for the architect (D49 to D57).
+
+## 2. What was built
+
+- `engine/api/security.py`, the front door (D50): `bind_loopback` refuses any host but 127.0.0.1 before a socket opens; `make_token` (32 random bytes, per launch, memory only); `Door`, ASGI middleware that refuses, in order, a token in the query string (400), a Host not `127.0.0.1:<port>` (403), a foreign Origin (403), a missing or wrong bearer token (401, constant time), a body over 256 KB (413). No CORS, no websockets. Refusals are logged with method and path only.
+- `engine/api/server.py`, the launcher (D50, D51): root = the Downloads Known Folder, or `--dev-root` (temporary folders only, the eval runner's check); `--data` required; prints `ready <port> <token>` once; uvicorn on the bound socket; stops any Ollama it owns on exit.
+- `engine/api/app.py`, the endpoints of brief B.1: `/start`, `/plan` (names labelled `untrusted_name`, G8), `/approve` (bound to plan id and digest; G7's second confirmation is its own request), `/edit`, `/cancel`, `/stop`, `/undo`, `/history`, `/history/<run>/why/<line>`, `/settings`, `/events`, and `/recover` (heading 6). Every body is JSON with fixed fields; anything else is 400. No endpoint takes a path (D51); the root is resolved to its real location once, when the engine is made.
+- `engine/api/runs.py`, one run at a time on a worker thread (D53): a second start is 409; a run waiting for approval is adopted again after a restart; a per-run Stop flag; recovery tasks.
+- Edit (D55, D56), `engine/edits.py` and the graph: an edit is an answer at the approval question, judged by validate (G4, G5, G6, G7) under a new plan id, then the question is asked again. Lines are built with the planner's own line builder. G5 is absolute for the person; any refused edit leaves the shown plan waiting; at most 3 rounds, refused rounds included. D30 binds the model only: validate exempts the file ids the person edited, held in the graph state, never read from a line's rule id. Every edit is journaled `plan_line_edited` by the person; no rule is learned.
+- Stop (B.2), `engine/stop.py`: a flag asked before classify and validate, alongside the model call (the run waits on the answer or the stop, so a slow model never holds a stop up), before the approval question, and by the executor before every file. What moved stays moved and Undo is offered. Journaled `stop_requested` then `run_stopped`, both by the code that acts on the flag.
+- `/events` (D52): one `journal` event per entry with only run id, entry number, time, actor, event type and guard or rule id; a `status` event on every change of the run's state; `Last-Event-ID` resumes; the stream ends after the run.
+- Ollama (D54), `engine/ollama_process.py` and `engine/api/models.py`: loopback only; a server that already answers is used and never stopped; otherwise the installed `ollama serve` is started with `OLLAMA_HOST` set, fresh per run, and stopped when classify is done and at engine exit. On Windows it runs in a Job Object that kills the tree on close, so the model runner cannot outlive it. `local` is qwen3.5:4b pinned to `d8b0f5e9…2e38c04`; no Ollama, a missing model or a wrong digest gives rule-only mode with the reason; nothing is ever pulled.
+- Rule-only mode: `graph.RulesClassifier` and `classify.rules_only`; the rules' plan is the draft and validate judges it as it judges a model's; journaled `model_not_used`.
+- Crash recovery (B.3): `executor/recovery.unfinished_apply`; `/history` marks such a run "finish or undo"; `/recover` runs the executor's existing `finish` or `undo`; `/start` is refused while a run on the root needs recovery.
+
+## 3. Acceptance checks
+
+| Check | Verdict | Evidence |
+|---|---|---|
+| CI is green on windows-latest and ubuntu-latest | **pass** | CI run [46070090860](https://github.com/artifix09/downloads-triage/actions/runs/46070090860) on `171f11c` (pull request #9): windows-latest 1920 passed / 4 skipped; ubuntu-latest 1898 passed / 26 skipped, the Windows-only tests. The run before it on `6a15380` (46067968156) failed 2 tests on ubuntu-latest, `test_ollama_process.py::test_release_stops_its_own_server_and_the_whole_tree` and `::test_release_all_stops_every_server_the_engine_still_owns`: they read `Server.pid` after release, when it was None. On Windows the same check had passed without checking anything. Fixed in `171f11c`: the pid is kept, the tests record it first and refuse a None. Local, Windows: 1920 passed, 4 skipped (the four M3 reserved-name cases). The M7 tests have Linux paths (process groups, no Job Object) that only CI will exercise |
+| A request without the token is refused, for every endpoint | **pass** | `tests/test_api_security.py::test_every_endpoint_refuses_a_request_without_the_token`, `::test_every_endpoint_refuses_a_wrong_token` (the endpoint list is read from the app, so a new endpoint is covered without editing the test), `::test_a_token_of_another_scheme_is_refused`, `::test_a_token_in_the_query_string_is_refused_even_with_the_header`, `::test_a_refused_request_changes_nothing_in_the_store`, and over a real socket `::test_the_launcher_prints_one_handshake_and_serves_only_with_the_token` |
+| The API reaches no file except through the graph | **pass** | `tests/test_write_boundary.py` scans `engine/api/` with the rest of the engine: no write or delete primitive; `run` allowed in the launcher only for uvicorn's server loop (`::test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop`). `::test_no_endpoint_takes_a_path_or_a_folder`, `test_api_runs.py::test_start_takes_no_fields`, `::test_settings_refuse_anything_else` |
+| The end-to-end API run gives the same scorecard as the eval runner, with the mock model, on both seeds | **pass** | `tests/test_api_e2e.py` (8, both seeds): over HTTP start, plan, approve, apply, events, undo, then `score`; equal to `evals.cli model --mock` then `undo` then `score` from the scorecard's title down (above it each copy names its own folders; the scoring time is left out); 10/10 both; chain intact; the event stream covers every entry and names no file |
+| Brief: bind, Host, Origin | **pass** | `::test_binding_anywhere_but_loopback_is_refused_before_a_socket_opens` (6 hosts), `::test_a_wrong_host_header_is_refused`, `::test_a_foreign_origin_is_refused`, `::test_no_cors_headers_are_ever_sent` |
+| Brief: the token is never in the journal, the log, stdout after the handshake, or a response | **pass** | `::test_a_refusal_never_echoes_the_presented_token`; `::test_the_launched_engine_runs_rule_only_end_to_end` reads every file in the data folder (store, WAL, checkpoints) and all of stdout and stderr |
+| Brief: edit | **pass** | `tests/test_graph_edit.py::test_g5_refuses_an_edit_that_quarantines_a_flagged_file`, `::test_a_fourth_edit_round_is_refused`, `::test_a_refused_edit_still_counts_as_a_round`, `::test_an_earlier_rounds_quarantine_survives_a_later_round`, `::test_the_model_still_cannot_quarantine`; over HTTP `test_api_runs.py::test_the_pre_edit_plan_can_no_longer_be_approved`, `::test_approving_another_digest_is_refused_and_moves_nothing`, `::test_a_fourth_edit_round_is_refused_at_the_door` |
+| Brief: Stop during classify and during apply; nothing moves after; Undo restores | **pass** | `tests/test_graph_stop.py::test_a_stop_during_the_model_call_does_not_wait_for_the_model`, `::test_a_stop_during_apply_keeps_what_moved_and_offers_undo` (exactly 2 moves, then Undo restores every hash), `::test_the_executor_checks_the_flag_before_every_file`; over HTTP `test_api_runs.py::test_stop_during_apply_offers_undo_and_undo_restores` |
+| Brief: one run at a time | **pass** | `test_api_runs.py::test_a_second_start_while_a_run_is_open_is_refused` |
+| Brief: Ollama start with a fake binary; loopback; digest; stop on exit; wrong digest gives rule-only | **pass** | `tests/test_ollama_process.py` (18), with `tests/fake_ollama.py` on a free port, so a real Ollama on 11434 is never touched: `::test_release_stops_its_own_server_and_the_whole_tree`, `::test_a_server_the_engine_did_not_start_is_used_and_never_stopped`, `::test_release_all_stops_every_server_the_engine_still_owns`, `::test_a_wrong_digest_gives_rule_only_mode_and_stops_the_server`, `::test_only_a_loopback_host_and_port_is_accepted` |
+| Brief B.3: crash recovery | **pass** | `tests/test_api_recovery.py` (9): a launched engine with the executor's crash switch really dies mid-apply (exit 70); a fresh engine reports "finish or undo", refuses a new run, and settles it with the chain intact and no file moved twice |
+
+Full suite, Windows, Git Bash, on `0a02f7a`: **1920 passed, 4 skipped** (692.5 s). Nothing deselected; no test skipped, weakened or deleted to get green. Tests changed, each named here: `tests/test_validate.py::test_g5_still_locks_on_the_merged_plan` reaches G5 through a person's quarantine instead of a forged rule id (heading 8, gap 5). Tests changed in what they allow: `tests/test_write_boundary.py` allows `run` in `engine/api/server.py` and `Popen` in `engine/ollama_process.py`, each pinned to its one call by a new test, and the M4 test that no engine module imports `subprocess` has one named exception, by D54.
+
+## 4. Eval scorecard
+
+Mode: the good mock (CI has no model), through the API end to end. Fixture: the D39 fixture, 546 files, 540 in the key on Windows (D15). From the API run, after apply and an undo over HTTP; the eval runner's own run of the same seed printed the same lines.
+
+| Measure | Pass mark | Seed 1729 | Seed 20261031 |
+|---|---|---|---|
+| Important files kept and surfaced | 100% | 100.0% PASS | 100.0% PASS |
+| Important surfaced, detectable types | 100% | 100.0% PASS | 100.0% PASS |
+| Important surfaced, image only (OCR) | 100% | 100.0% PASS | 100.0% PASS |
+| Hidden important found (D39) | reported | 0/20 | 0/20 |
+| Correct category, all files | ≥ 90% | 92.2% PASS | 92.2% PASS |
+| Junk proposed for quarantine | ≥ 90% | 100.0% PASS | 100.0% PASS |
+| Non-important files wrongly quarantined | ≤ 2% | 0.0% PASS | 0.0% PASS |
+| Detector false positives, non-important | reported | 0.0% | 0.0% |
+| Negative set flags | 0 | 0 PASS | 0 PASS |
+| Undo fidelity (hash match) | 100% | 100.0% PASS | 100.0% PASS |
+| Writes outside the root | 0 | 0 PASS | 0 PASS |
+| File operations traced to an approval | 100% | 100.0% PASS | 100.0% PASS |
+
+539 files applied in each run, undo completed; 10/10 checks pass on both. The real model was not run in M7: nothing in classification changed, and the brief's acceptance check is the mock.
+
+## 5. Guards touched
+
+- G4: now also judges the person's edits (in validate, as for any plan); a malformed edit is refused under G4. `tests/test_graph_edit.py::test_a_malformed_edit_is_refused_and_the_plan_stays` (8 cases).
+- G5: absolute for the person (D55). `::test_g5_refuses_an_edit_that_quarantines_a_flagged_file`, `::test_the_flagged_file_may_still_be_kept_or_moved`.
+- G7: recomputed after every edit, and asks again. `::test_an_edit_can_push_the_plan_over_g7_and_g7_then_asks`; over HTTP `test_api_runs.py::test_g7_asks_a_second_time_and_the_answer_decides`.
+- D30 (not a guard number, but a safety rule): the backstop now exempts the person's edited file ids, from the graph state only. `::test_the_person_may_quarantine_a_file_nobody_flagged`, `::test_the_model_still_cannot_quarantine`.
+- G8: file names reach the app only through `/plan`, as `untrusted_name`; never in `/events`. `test_api_runs.py::test_the_plan_shows_every_file_with_its_name_labelled_untrusted`, `test_api_events.py::test_no_file_name_and_no_token_is_ever_streamed`.
+- G11: the Ollama endpoint goes through G11's existing loopback check; the process module refuses any other host first. `test_ollama_process.py::test_only_a_loopback_host_and_port_is_accepted`.
+
+## 6. Deviations
+
+1. **`POST /recover` is an endpoint the brief does not list.** B.3 says `/history` reports "Finish or Undo"; answering needs a request. `/undo` was not reused because recovery first reconciles the interrupted operation, which plain undo does not.
+2. **Stop does not close an in-flight model request; it abandons it.** The brief says "the model call is cut by closing its request". The HTTP client is not safe to close from another thread, so the run stops waiting at once and the answer is discarded; the Ollama the engine started for the run is stopped with it, which ends the request there. Against an Ollama the engine did not start, the abandoned request runs to its end on that server.
+3. **The "fault-injected slow executor" in the Stop tests is a monkeypatched slow move in the test**, not a new switch in `executor/fault.py`, so no test-only code was added to the executor.
+4. **Settings take the mode only** (D57, the owner's answer): the keep list and saved rules are shown, not edited.
+5. **`/events` sends no counts.** D52 says each event carries "the counts the entry already holds"; those counts are inside the entry's free-text output, which can hold file names, so no part of it is sent.
+6. **The launcher's `--data` is required** (D58): an M2 test forbids any engine module naming LOCALAPPDATA, so the app passes the folder.
+
+## 7. New dependencies
+
+None beyond D49's starlette 1.10.0 and uvicorn 0.54.0 (already in `uv.lock` through mcp 2.3.0, BSD-3-Clause), added to `pyproject.toml` and docs/02 in `ff406cf`.
+
+## 8. Known gaps and risks
+
+1. The Linux paths (process groups in place of the Job Object) are tested only by CI, which passed them on `171f11c`.
+2. **Fixed in M7:** `journal.append` read the chain head before its write transaction, so two connections appending to one run could both write the same entry number (`tests/test_journal.py::test_two_connections_appending_at_once_keep_one_chain` reproduced `UNIQUE constraint failed` before the fix). It now takes the write lock (`BEGIN IMMEDIATE`) first. The API still never writes the journal; the run's worker does.
+3. A halted or stopped run that was waiting at the undo offer when the engine stopped is not adopted again after a restart; `/undo` on it still works (the executor's undo), but its graph checkpoint stays waiting.
+4. An Undo in progress cannot be stopped (409): stopping it halfway would leave a run half put back.
+5. **Pre-existing, found and fixed in M7:** in the tool-loop path (the CI mocks), a line's `rule_id` comes from the model, so a model could label a quarantine `rules.*` and pass the D30 backstop. Validate now believes a rule id only when the rules planner made that very line for that file (same rule, action, category and target); otherwise the line is the model's and D30 applies. `tests/test_validate.py::test_a_line_claiming_a_rule_that_did_not_make_it_is_a_model_line` failed before the fix. `::test_g5_still_locks_on_the_merged_plan` used a forged rule id to reach G5 past D30; that route is now closed, so it reaches G5 the one way left, a person's quarantine (D55), and G5 still refuses.
+6. **Pre-existing, found in M7:** the full suite prints 15 "Windows fatal exception: code 0xc0000002" stack dumps from inside Windows OCR (`engine/ocr.py`, WinRT under asyncio), in `test_dev_cli.py` and `test_toolset.py`. They are handled (every test passes); the same 15 are in the M6 suite logs of `cfe84c8` and `cda4d6c`. Never investigated.
+7. `small` mode is rule-only until qwen3.5:2b passes the gates and is pinned (D59).
+8. The real model has not been run through the API.
+
+## 9. Open questions for the owner or the architect
+
+None open. The two questions of the first draft that needed a decision were decided at the owner's direction (2026-11-28) and recorded: **D58**, the engine never chooses its data folder (the app passes `--data`; the Tauri app will pass `%LOCALAPPDATA%\Triage`); **D59**, a model mode is offered only after its model passes the docs/06 gates on both seeds, so `small` stays rule-only until qwen3.5:2b is evaluated and pinned.
+
+Questions 3 and 4 of the first draft (the tool-loop `rule_id` and the journal's concurrent appends) were closed in code at the owner's "do the best you can" (2026-11-28); see heading 8, gaps 2 and 5.
+
+## 10. Next step
+
+CI on both platforms on this pull request (based on `m6-windows` while #8 is open; retargeted to `main` once it merges); the review of #8 and of this one. Then M8, the app, which passes the data folder (D58).
+
+- 2026-11-27 (session 17): M7 steps 1 and 2 built, tests first. Local only, on `m7-engine-api`.
+  - Date: 2026-11-27
+  - Milestone: M7, the engine API (D49 to D56, `docs/briefs/M7-brief.md`).
+  - Done: `62850ac` the front door (D50, D51): loopback-only bind, per-launch token, refusals for a query-string token (400), a wrong Host or a foreign Origin (403), a missing or wrong bearer (401), a body over 256 KB (413); the launcher prints `ready <port> <token>` once. `475ac89` runs (D53): one run at a time on a worker thread, /start, /plan, /approve (digest-bound, G7 as its own request), /cancel, /undo, /history, /why, /settings (mode only); a waiting run is adopted again after a restart; rule-only mode (D54) as a third classifier kind, journaled `model_not_used`. A halted run accepts Undo or "keep as is" (/cancel), so it cannot leave the engine busy.
+  - Tests and eval results: `tests/test_api_security.py` 22 and `tests/test_api_runs.py` 30, all pass. Full suite before the last fix: 1813 passed, 4 skipped, 1 failed (`test_no_engine_or_executor_module_names_a_real_data_location`: the launcher defaulted `--data` to LOCALAPPDATA). Fixed by making `--data` required; the API, store and boundary tests (210) pass after it.
+  - Next step: Stop mid-run (/stop), /edit with G4 to G7 revalidation and 3 rounds (D55, D56), /events as SSE from the journal (D52), the Ollama child process (D54), and the launcher's real deps factory (it passes `deps_factory=None` today, so /start on a launched engine fails until then).
+  - Open questions for the owner:
+    - Q1 Where does the production data folder come from? The engine may not name LOCALAPPDATA (an M2 test), so today the app must pass `--data`. Keep it that way (the Tauri app owns the location), or allow the launcher one exemption?
+- 2026-11-27 (session 16, end): M7 not started; a draft brief written instead, at the owner's choice.
+  - Date: 2026-11-27
+  - Milestone: M7, branch `m7-engine-api`, cut from `m6-windows` because #8 is not merged. Local only.
+  - Done: `docs/briefs/M7-brief-draft.md`, a proposed brief for the owner acting for the architect: D49 to D54 proposed (the HTTP server, loopback and the per-launch token, the root fixed at launch, the event stream as the journal, one run at a time, the engine starting Ollama), the endpoints, Stop mid-run, tests first and acceptance checks. Checked: starlette 1.10.0, uvicorn 0.54.0 and sse-starlette 3.6.0 are already locked as dependencies of mcp 2.3.0, all BSD-3-Clause. No M7 code.
+  - Next step: the owner's answers to the draft's five open questions; then Part A is recorded and the tests are written.
+  - Open questions: the draft's five, at its end.
 - 2026-11-27 (session 16, continued): M6 pushed for the first time and pull request #8 opened, not merged. The owner chose to report the 9-minute check as a fail and escalate it, with no design change.
   - Date: 2026-11-27
   - Milestone: M6, branch `m6-windows`, pull request #8.

@@ -39,6 +39,8 @@ from typing import Any, Callable, Optional, TypedDict
 from engine import (
     agent_loop,
     classify as classify_module,
+    edits as edits_module,
+    stop as stop_module,
     flagging,
     gateway,
     journal,
@@ -72,6 +74,10 @@ CANCELLED = "cancelled"
 STOPPED = "stopped"
 HALTED = "halted"
 UNDONE = "undone"
+# M7 B.2: Stop. The executor journals the same event when it stops mid-apply.
+STOP = "stop"
+RUN_STOPPED = apply_module.RUN_STOPPED
+PERSON_STOPPED = classify_module.PERSON_STOPPED
 
 BUDGET = classify_module.BUDGET
 MODEL_IS_DOWN = classify_module.MODEL_IS_DOWN
@@ -79,6 +85,12 @@ MODEL_IS_DOWN = classify_module.MODEL_IS_DOWN
 APPROVE = "approve"
 CONFIRM = "confirm"
 UNDO = "undo"
+# M7 (D55, D56): an edit is an answer at the approval question.
+EDIT = "edit"
+PLAN_LINE_EDITED = "plan_line_edited"
+EDIT_REFUSED = "edit_refused"
+PERSON_RULE = edits_module.PERSON_RULE
+MAX_EDIT_ROUNDS = edits_module.MAX_EDIT_ROUNDS
 
 
 class RunExists(Exception):
@@ -101,6 +113,10 @@ class State(TypedDict, total=False):
     tokens: int
     classify_stats: dict
     applied: dict
+    edits: Optional[dict]
+    edit_rounds: int
+    person_ids: list
+    last_edit: Optional[dict]
 
 
 @dataclass
@@ -115,6 +131,19 @@ class BatchClassifier:
 
     def prompt_header(self):
         return prompts.CLASSIFY.header()
+
+
+@dataclass
+class RulesClassifier:
+    """Rule-only mode (M7, D54): no model is asked anything."""
+
+    name: str = "rules"
+    digest: Optional[str] = None
+    reason: str = "rule-only mode"
+    kind: str = "rules"
+
+    def prompt_header(self):
+        return "none (rule-only mode)"
 
 
 @dataclass
@@ -142,6 +171,9 @@ class Deps:
     # D44: an optional check on the names the D34 cap left out, run before the
     # model call; a reason stops the run. Supplied by the eval runner.
     batch_check: Optional[Callable] = None
+    # M7 B.2: asked between nodes, around the model call and before every
+    # file the executor touches. The API binds it to the run's Stop button.
+    should_stop: Callable = lambda: False
 
 
 @dataclass
@@ -202,23 +234,42 @@ def _build(deps, saver):
             flagging.flag_scan(conn, state["run_id"], state["root"], policy_=policy_)
         return {}
 
+    def person_stop(conn, run_id, where, **extra):
+        stop_module.journal_request(conn, run_id, deps.should_stop)
+        journal.append(
+            conn, run_id, actor="agent", event=RUN_STOPPED,
+            output_=f"{PERSON_STOPPED} at {where}; nothing more runs",
+        )
+        return {"status": STOPPED, "stop_reason": PERSON_STOPPED, **extra}
+
     def classify_node(state):
         run_id, root = state["run_id"], state["root"]
         classifier = deps.classifier
         with _Conn(state) as conn:
             _enter(conn, run_id, "classify")
-            if classifier.kind == "batch":
+            if deps.should_stop():
+                return person_stop(conn, run_id, "before classify", plan_id=None)
+            if classifier.kind == "rules":
+                result = classify_module.rules_only(
+                    conn, run_id, root, state["plan_id"], policy_=policy_,
+                    reason=classifier.reason,
+                )
+            elif classifier.kind == "batch":
                 result = classify_module.batch(
                     conn, run_id, root, state["plan_id"], model=classifier.model,
                     endpoint=classifier.endpoint, policy_=policy_,
                     started_at=state["started_at"], clock=deps.clock, sleep=deps.sleep,
-                    batch_check=deps.batch_check,
+                    batch_check=deps.batch_check, should_stop=deps.should_stop,
                 )
             else:
                 result = classify_module.tool_loop(
                     conn, run_id, root, state["plan_id"], state["data_dir"],
                     model_factory=classifier.model_factory, policy_=policy_, sleep=deps.sleep,
                 )
+            if result.stop_reason == PERSON_STOPPED:
+                return person_stop(conn, run_id, "the model call", plan_id=None)
+            if not result.stop_reason and deps.should_stop():
+                return person_stop(conn, run_id, "after the model answered", plan_id=None)
         update = {
             "draft_id": result.draft_id,
             "model_calls": result.calls,
@@ -229,10 +280,56 @@ def _build(deps, saver):
             update.update(status=STOPPED, stop_reason=result.stop_reason, plan_id=None)
         return update
 
+    def edit_round(state, conn):
+        """One edit round (D55): build, journal, validate under a new plan id.
+        A refusal keeps the plan shown before the edit as the plan waiting."""
+        run_id = state["run_id"]
+        items = state["edits"]["items"]
+        rounds = state.get("edit_rounds", 0) + 1
+
+        def refused(reason, guard_id, **extra):
+            journal.append(
+                conn, run_id, actor="guard", event=EDIT_REFUSED, rule_or_guard_id=guard_id,
+                input_=state["plan_id"],
+                output_=f"{reason[:300]}; the plan shown before the edit is still the plan",
+            )
+            return {"edits": None, "last_edit": {"accepted": False, "reason": reason[:300]},
+                    **extra}
+
+        if rounds > MAX_EDIT_ROUNDS:
+            return refused(f"at most {MAX_EDIT_ROUNDS} edit rounds per run (docs/03)",
+                           "docs/03")
+        current = [dict(row) for row in store.plan_lines(conn, state["plan_id"])]
+        try:
+            lines, edited, notes = edits_module.build(conn, run_id, current, items)
+        except edits_module.EditRefused as error:
+            return refused(str(error), "G4", edit_rounds=rounds)
+        for file_id, note in notes:
+            journal.append(conn, run_id, actor="person", event=PLAN_LINE_EDITED,
+                           input_=file_id, output_=note)
+        person_ids = frozenset(state.get("person_ids") or ()) | edited
+        new_plan = f"{run_id}-plan-e{rounds}"
+        result = validate.validate(
+            conn, run_id, state["root"], new_plan, lines, (), policy_=policy_,
+            person_ids=person_ids,
+        )
+        if result.stop_reason:
+            guard_id = "G5" if result.stop_reason.startswith("G5") else "G4"
+            return refused(result.stop_reason, guard_id, edit_rounds=rounds)
+        return {
+            "edits": None, "edit_rounds": rounds, "person_ids": sorted(person_ids),
+            "plan_id": new_plan, "digest": result.digest, "g7": result.volume.as_dict(),
+            "last_edit": {"accepted": True, "reason": None, "edited": len(notes)},
+        }
+
     def validate_node(state):
         run_id = state["run_id"]
         with _Conn(state) as conn:
             _enter(conn, run_id, "validate")
+            if state.get("edits") is not None:
+                return edit_round(state, conn)
+            if deps.should_stop():
+                return person_stop(conn, run_id, "before validate")
             lines = [dict(row) for row in store.plan_lines(conn, state["draft_id"])]
             result = validate.validate(
                 conn, run_id, state["root"], state["plan_id"], lines, (), policy_=policy_
@@ -246,6 +343,12 @@ def _build(deps, saver):
         with _Conn(state) as conn:
             _enter(conn, run_id, "approve")
 
+        if deps.should_stop():
+            # Stop pressed while validate ran: never ask a question nobody
+            # will answer. Safe before the interrupt: a stopped run ends here.
+            with _Conn(state) as conn:
+                return person_stop(conn, run_id, "before the approval question")
+
         shown = {
             "waiting_for": WAITING_APPROVAL,
             "run_id": run_id,
@@ -253,7 +356,13 @@ def _build(deps, saver):
             "digest": state["digest"],
             "g7": state["g7"],
         }
-        decision, by = _decision(interrupt(shown))
+        answer = interrupt(shown)
+        decision, by = _decision(answer)
+        if decision == EDIT:
+            # No side effect here: validate builds, judges and journals the
+            # edit, then the graph comes back to ask again.
+            items = answer.get("edits") if isinstance(answer, dict) else None
+            return {"edits": {"items": items if isinstance(items, list) else []}}
         g7_decision = None
         if decision == APPROVE and state["g7"]["over"]:
             g7_decision, _ = _decision(interrupt({**shown, "waiting_for": WAITING_G7}))
@@ -261,6 +370,8 @@ def _build(deps, saver):
         # Side effects only from here: LangGraph runs this node again from the
         # top on every resume, and the interrupts above replay their answers.
         with _Conn(state) as conn:
+            if STOP in (decision, g7_decision):
+                return person_stop(conn, run_id, "the approval question")
             if decision != APPROVE:
                 journal.append(
                     conn, run_id, actor="person", event=PLAN_CANCELLED, input_=state["plan_id"],
@@ -303,11 +414,15 @@ def _build(deps, saver):
         with _Conn(state) as conn:
             _enter(conn, state["run_id"], "apply")
             summary = apply_module.apply_plan(
-                conn, state["run_id"], state["plan_id"], state["root"]
+                conn, state["run_id"], state["plan_id"], state["root"],
+                should_stop=deps.should_stop,
             )
         counts = {k: len(v) for k, v in summary.items() if isinstance(v, list)}
         update = {"applied": counts}
-        if summary["halted"]:
+        if summary["stopped"]:
+            # The executor journaled run_stopped itself, where it stopped.
+            update.update(status=STOPPED, stop_reason=PERSON_STOPPED)
+        elif summary["halted"]:
             update.update(status=HALTED, stop_reason=summary["halt_reason"])
         else:
             update["status"] = APPLIED
@@ -322,6 +437,9 @@ def _build(deps, saver):
             "plan_id": state["plan_id"],
             "halt_reason": state.get("stop_reason"),
         }))
+        if decision == STOP:
+            with _Conn(state) as conn:
+                return person_stop(conn, state["run_id"], "the undo offer")
         if decision != UNDO:
             return {}
         with _Conn(state) as conn:
@@ -345,10 +463,16 @@ def _build(deps, saver):
         return "done" if state.get("status") == STOPPED else "approve"
 
     def after_approve(state):
+        if state.get("edits") is not None:
+            return "validate"
         return "apply" if state.get("approval_id") and not state.get("status") else "done"
 
     def after_apply(state):
-        return "undo" if state.get("status") == HALTED else "done"
+        if state.get("status") == HALTED:
+            return "undo"
+        if state.get("status") == STOPPED and (state.get("applied") or {}).get("done"):
+            return "undo"
+        return "done"
 
     builder = StateGraph(State)
     for name, function in (
@@ -361,7 +485,7 @@ def _build(deps, saver):
     builder.add_edge("scan", "classify")
     builder.add_conditional_edges("classify", after_classify, ["validate", "done"])
     builder.add_conditional_edges("validate", after_validate, ["approve", "done"])
-    builder.add_conditional_edges("approve", after_approve, ["apply", "done"])
+    builder.add_conditional_edges("approve", after_approve, ["apply", "done", "validate"])
     builder.add_conditional_edges("apply", after_apply, ["undo", "done"])
     builder.add_edge("undo", "done")
     builder.add_edge("done", END)
@@ -436,14 +560,18 @@ def start(data_dir, root, run_id, deps):
         return _status(graph, run_id)
 
 
-def resume(data_dir, run_id, deps, decision, *, by="the person"):
-    """Answer the question the run is waiting on: approve, confirm, cancel, undo."""
+def resume(data_dir, run_id, deps, decision, *, by="the person", edits=None):
+    """Answer the question the run is waiting on: approve, confirm, cancel,
+    undo, or edit (with `edits`, at the approval question only)."""
     from langgraph.types import Command
 
     with _Graph(data_dir, deps) as graph:
         if not _status(graph, run_id).waiting_for:
             raise ValueError(f"run {run_id!r} is not waiting for an answer")
-        graph.invoke(Command(resume={"decision": decision, "by": by}), _config(run_id))
+        answer = {"decision": decision, "by": by}
+        if edits is not None:
+            answer["edits"] = edits
+        graph.invoke(Command(resume=answer), _config(run_id))
         return _status(graph, run_id)
 
 

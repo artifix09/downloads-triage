@@ -95,6 +95,15 @@ ALLOWED = {
     # pass for the word. The server's only write is rows in the plan store,
     # which is SQL and not a file primitive, so it needs no entry at all.
     "tools/server.py": frozenset({"run"}),
+    # The engine API's launcher (M7, D49). `run` is uvicorn's own serving loop
+    # over the loopback socket the launcher bound, `uvicorn.Server(config).run(
+    # sockets=[sock])`, never a subprocess. Kept precise by
+    # `test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop`.
+    "engine/api/server.py": frozenset({"run"}),
+    # D54: the engine starts the installed `ollama serve` when none answers.
+    # One Popen of `[*command, "serve"]` with shell=False, never anything the
+    # agent can reach. Pinned by `test_the_only_popen_starts_ollama_serve`.
+    "engine/ollama_process.py": frozenset({"Popen"}),
 }
 
 # The executor is the only writer in the product, so every write primitive is
@@ -261,6 +270,10 @@ def test_the_allowlist_is_the_whole_story():
         "evals/evidence.py",
         "engine/store.py",
         "tools/server.py",
+        # M7 (D49): uvicorn's serving loop only, pinned by the test at the end.
+        "engine/api/server.py",
+        # M7 (D54): one Popen of `ollama serve`, pinned by the test at the end.
+        "engine/ollama_process.py",
     }
 
 
@@ -307,11 +320,18 @@ def test_no_engine_or_tool_module_shells_out():
     """The tool server is a child process, and the engine never starts one
     itself: the MCP SDK does, from the fixed argv in engine/toolclient.py that
     tests/test_mcp_server.py pins down. So `subprocess` has no business being
-    imported anywhere in these two packages."""
+    imported anywhere in these two packages.
+
+    One exception since M7, by D54 (the owner, 2026-11-27): the engine starts
+    the installed `ollama serve` when none answers. Only in
+    engine/ollama_process.py, and only as the one call that
+    `test_the_only_popen_starts_ollama_serve` pins down."""
     offenders = []
 
     for path in FILES:
         if _relative(path).split("/")[0] not in ("engine", "tools"):
+            continue
+        if _relative(path) == "engine/ollama_process.py":
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -325,3 +345,72 @@ def test_no_engine_or_tool_module_shells_out():
                 offenders.append(f"{_relative(path)}:{node.lineno}")
 
     assert offenders == []
+
+
+def test_the_only_run_call_in_the_api_launcher_is_uvicorns_server_loop():
+    """`run` is allowlisted for engine/api/server.py, so the entry has to be
+    precise: one call, on a `uvicorn.Server(...)` object, with the bound
+    socket and nothing else. Since M8 (D62) the server object is held in a
+    name, for the stdin watcher; that name must be assigned exactly once in
+    the module, and only from `uvicorn.Server(...)`."""
+    tree = ast.parse((REPO / "engine" / "api" / "server.py").read_text(encoding="utf-8"))
+
+    def is_uvicorn_server(node):
+        return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "Server"
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "uvicorn")
+
+    assigned = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    assigned.setdefault(target.id, []).append(node.value)
+
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        if isinstance(function, ast.Attribute) and function.attr == "run":
+            owner = function.value
+            if isinstance(owner, ast.Name):
+                values = assigned.get(owner.id, [])
+                owner_ok = len(values) == 1 and is_uvicorn_server(values[0])
+            else:
+                owner_ok = is_uvicorn_server(owner)
+            ok = owner_ok and [k.arg for k in node.keywords] == ["sockets"] and not node.args
+            found.append(ok)
+        elif isinstance(function, ast.Name) and function.id == "run":
+            found.append(False)
+
+    assert found == [True], found
+
+
+def test_the_only_popen_starts_ollama_serve():
+    """`Popen` is allowlisted for engine/ollama_process.py, so the entry has to
+    be precise: one call, `subprocess.Popen([*command, "serve"], ...)`, with
+    `shell=False` written out, and no other process call in the file."""
+    tree = ast.parse((REPO / "engine" / "ollama_process.py").read_text(encoding="utf-8"))
+
+    popens, others = [], []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        name = function.attr if isinstance(function, ast.Attribute) else getattr(
+            function, "id", None)
+        if name == "Popen":
+            popens.append(node)
+        elif name in SHELL_PRIMITIVES:
+            others.append(name)
+
+    assert others == []
+    assert len(popens) == 1
+    call = popens[0]
+    argv = call.args[0]
+    assert isinstance(argv, ast.List)
+    assert isinstance(argv.elts[0], ast.Starred) and argv.elts[0].value.id == "command"
+    assert [e.value for e in argv.elts[1:]] == ["serve"]
+    shell = [k for k in call.keywords if k.arg == "shell"]
+    assert len(shell) == 1 and shell[0].value.value is False
