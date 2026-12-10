@@ -11,6 +11,105 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-12-10 (session 21, later): open source, free signing prepared, and M10 (model choice), at the owner's "make it open source … not even a penny … give the choice … API like Grok, Gemini etc. or local LLM".
+  - Done:
+    - **Open source** (D74): MIT, README, `CODE_SIGNING_POLICY.md` (SignPath's exact attribution wording, roles, privacy statement) and `SECURITY.md`, in #12 off `main`. A scan of all history found no secret, token or personal path; the commit author emails are public now, which the owner accepted. The repository is **public**, and private vulnerability reporting is on.
+    - **M10** on `m10-cloud-model`, draft #13 based on #11: D75 to D79. The brief is `docs/briefs/M10-brief.md`, and docs 01, 02, 03 and 05 are updated.
+  - Tests and eval results:
+    - New tests: `test_cloud_guard.py`, `test_cloud_transport.py`, `test_cloud_settings.py` and `test_cloud_run.py`, which runs cloud mode through the API on seed 1729 against a fake provider and meets the docs/06 pass marks. These and the touched suites pass locally: 266 in one run, plus the new files.
+    - The page's vitest: 89 passed (8 new); typecheck clean.
+    - **The Rust host was not built locally**: the VS Build Tools are no longer on this PC (no `link.exe`), and Git Bash's own `link.exe` shadows the name. CI builds and tests it on both platforms.
+    - Existing tests changed, each stricter or following a decision, and none weakened:
+      - `test_g11.py`: a cloud destination must now be the provider's own host (D77);
+      - `test_api_runs.py`: `cloud` is a valid mode (D75), and the refusal test uses `gemini`;
+      - `test_ocr.py` and `test_graph.py`: the policy is now policy-5;
+      - `test_write_boundary.py`: `engine/cloud.py` may write its key file only, pinned by a new test.
+  - Next step:
+    - The owner, for SignPath:
+      1. GitHub 2FA on;
+      2. merge #12;
+      3. publish a first (unsigned) GitHub release, since SignPath signs only projects "already released in the form that should be signed";
+      4. apply at signpath.org/apply.
+    - After acceptance: wire SignPath into the installer job, signing the runtime's 137 binaries, the app, the installer and the uninstaller.
+    - A real-provider check of M10 with the owner's own free key.
+  - Open questions: whether to publish v0.9.0 as an unsigned beta release now (needed for the SignPath application); the beta users.
+
+### M10 milestone report
+## 1. Milestone
+M10, model choice: the local model or a cloud API. Brief: `docs/briefs/M10-brief.md`; decisions D74 to D79 (docs/04). Stacked on #11 (`m9-packaging`), so the diff here is M10 only. Written at the owner's direction (2026-12-10): give the person the choice of a cloud API such as Grok or Gemini, or the local model; free tiers only; the project spends nothing.
+
+## 2. What was built
+- **Providers** (D78): `engine/cloud_providers.py` holds the fixed list. It covers Gemini, Grok (xAI), Groq, OpenRouter, Mistral and OpenAI, each pinned to one HTTPS host and its OpenAI-compatible path. There is no custom endpoint.
+- **Transport** (D78): `engine/cloud.py: CloudModel`, a gateway model callable like `OllamaModel`, so G11 and G3 stand in front of and behind every call (docs/03).
+  - It uses the standard library's urllib, so there is **no new dependency**.
+  - It uses no proxy and follows no redirect.
+  - Temperature is 0 and the answer is capped at 1,024 tokens.
+  - A provider's error text is never relayed: the person sees the app's own words.
+  - `list_models` fetches the provider's own model list with the key; nothing about the person's files is sent for it.
+- **Key store** (D79): `KeyStore` keeps the key with Windows DPAPI for the current user, in `<data>/cloud-key.bin`, bound to its provider.
+  - The key is never in SQLite, the settings, the journal, a response or an exception.
+  - Removing the key blanks the file: nothing in the product deletes a file.
+  - Where DPAPI is not available, no key is stored.
+- **The choice** (D75): `CloudSettings` keeps the provider, the model and the consent. Consent names the provider the person accepted the warning for. Choosing another provider removes the key and the consent.
+- **Masking** (D76): `engine/redact.py` masks each run of 5 or more digits (spaces and dashes allowed inside) and each email address. `model_batch.render(mask=...)` applies it to cloud runs, and the count is journaled on `model_batch_sent`.
+- **G11 tightened** (D77, 03-harness-spec G11): with the cloud on, only the chosen provider's own `https` host passes, compared whole. Before, any host passed. The policy is now policy-5, with `cloud_provider` and `mask_previews`; `cloud_api_key` holds only a marker.
+- **API**:
+  - `GET`/`PUT /cloud`, `PUT`/`DELETE /cloud/key` and `POST /cloud/models`;
+  - the `cloud` mode (`engine/api/models.py`), which is rule-only, with the reason, until the provider, key, model and consent are all in place.
+- **App**:
+  - the host has five commands, each argument checked (provider from the list, model-name pattern, key length and characters), and `ApiKey`'s `Debug` hides the key; the client gained `DELETE`;
+  - capabilities and `build.rs` grant exactly these commands;
+  - Settings has a "A cloud model" section: a provider list, the warning naming the company, a password field for the key, the model list on request, and a consent box.
+- **Docs**: 01, 02, 03, 04 (D74 to D79) and 05 (M10).
+
+## 3. Acceptance checks
+From the brief and docs/05 M10:
+
+| Check | Verdict | Evidence |
+|---|---|---|
+| The cloud is off by default; cloud mode without provider, key, model or consent is rule-only with the reason | **pass** | `tests/test_cloud_guard.py::test_the_cloud_is_off_by_default`; `test_cloud_settings.py::test_a_cloud_run_without_everything_in_place_is_rule_only` (3 cases) |
+| G11 refuses every host but loopback and the chosen provider's own https host | **pass** | `test_cloud_guard.py::test_every_other_destination_is_refused_even_with_the_cloud_on` covers 5 cases: another provider's host, a look-alike suffix, a path trick, plain http and example.com. Also `test_an_unknown_provider_opens_nothing`, `test_the_switch_without_a_key_opens_nothing`, and `test_g11.py` (updated, see heading 6) |
+| The key is never readable through the API, the store or the journal; DPAPI on Windows | **pass** | `test_cloud_settings.py::test_a_key_can_be_set_and_removed_but_never_read`, which also scans the SQLite files for the key's bytes; `test_dpapi_round_trip_on_windows`, which ran on windows-latest (skipped on Ubuntu, the one new skip); `test_a_key_is_bound_to_its_provider`; `test_choosing_another_provider_removes_the_key_and_the_consent`; `test_cloud_run.py::test_the_masking_is_journaled_and_the_key_is_nowhere` |
+| A cloud batch holds no file the rules decided, and its previews are masked | **pass** | `test_cloud_run.py::test_no_file_the_rules_decided_was_sent`, which checks the names of every `rules.important.flagged` and `rules.important.incomplete` line against the request the provider received; `test_no_preview_sent_carries_an_id_number`; `test_cloud_guard.py` masking cases (6 masked, 3 left alone) |
+| The transport: provider URL only, no proxy, no redirect, no relayed error text, key only in the header | **pass** | `tests/test_cloud_transport.py` (20), for example `test_a_request_goes_to_the_providers_chat_url_with_the_key_in_the_header_only`, `test_the_real_opener_uses_no_proxy_and_follows_no_redirect` and `test_failures_are_told_in_the_apps_own_words` (6 cases) |
+| A cloud-mode run through the API against a fake provider meets the docs/06 pass marks | **pass** | `test_cloud_run.py::test_the_cloud_run_meets_the_docs06_pass_marks`: seed 1729, plan, approve, apply, undo, then `evals.cli score` exits 0. The provider was asked once, at its own URL (`test_the_provider_was_asked_once_at_its_own_url_with_the_key`); the journal chain is intact |
+| The page can set and remove the key but never read it; the host checks every field; the permission tests still pass | **pass** | `app/src/test/cloud.test.tsx` (8), for example "the key is typed into a password field, sent once, cleared, and never shown". `endpoints.rs`: `the_cloud_choice_takes_only_listed_providers_and_model_names` and `the_key_is_checked_sent_once_and_never_shown`. `permission_tests.rs` and `tests/test_app_permissions.py` pass with the new commands |
+| CI green on Windows and Linux | **pass** | Run [48577992310](https://github.com/artifix09/downloads-triage/actions/runs/48577992310) on `d77d7eb`: tests (windows-latest) 2076 passed, 4 skipped; tests (ubuntu-latest) 2053 passed, 27 skipped; app on both (typecheck, vitest 6 files, Rust 32 + 2); installer (windows-latest) built `Downloads Triage_0.9.0_x64-setup.exe` (27.54 MiB) |
+
+Not run: a real provider. It needs the owner's own free key, so it is the owner's to run (brief, out of scope). The Rust host was not built on the development PC, because the VS Build Tools are no longer installed there; CI built and tested it on both platforms.
+
+## 4. Eval scorecard
+Cloud mode against the fake provider, seed 1729: the docs/06 gates pass (`evals.cli score` exit 0, asserted by `test_the_cloud_run_meets_the_docs06_pass_marks`). The fake provider files unknown types under Needs your look and would-be Other files under Other, so this run shows the pipeline and the guards hold; it does not show how well a real cloud model sorts. Local and rule-only modes: unchanged from M6 (#8). Masking and the policy fields are off outside cloud mode, and the full suite passes unchanged.
+
+## 5. Guards touched
+- **G11** changed (D77): with the cloud on, only the chosen provider's own https host. Tested in `test_cloud_guard.py` (8 destination tests) and `test_g11.py`.
+- **G3**: unchanged, and charged from the provider's reported `total_tokens` (`test_a_request_goes_to_the_providers_chat_url...` asserts `usage`).
+- **G8**: unchanged. Cloud lines carry the same random-token envelope, and model answers go through the same D45 parser.
+
+## 6. Deviations
+- **D75 reopens D7** and replaces docs/02's "a paid key is the only switch" and "Never: the free Gemini tier with real files". This is the owner's decision, recorded.
+- These existing tests changed, each stricter or following a decision, and none was weakened:
+  - `test_g11.py`: the "cloud on" case now names a provider, and asserts that example.com is refused (D77);
+  - `test_api_runs.py`: `cloud` is now a valid mode, so the refusal case uses `gemini`;
+  - `test_ocr.py` and `test_graph.py`: the policy version is now policy-5;
+  - `test_write_boundary.py`: `engine/cloud.py` may `write_bytes` and `mkdir` its own key file only, pinned by the new `test_the_key_store_writes_only_its_own_file`.
+
+## 7. New dependencies
+None. The transport is the standard library's urllib, and DPAPI is reached through ctypes.
+
+## 8. Known gaps and risks
+1. No real provider has been called. The protocol is the documented OpenAI-compatible one, but each provider's quirks are unverified (for example Gemini's thinking tokens counting against `max_tokens`, or a model id format).
+2. Some free tiers cap tokens per minute below one batch (about 8,500 tokens). The person then sees "the provider's free limit was reached", and the run stops with nothing changed.
+3. File names are sent as they are; the warning says so. Masking covers digit runs and email addresses, not personal names.
+4. Mode "cloud" with a missing piece shows "Rules only" behaviour with the reason. Home still shows the mode's label, as noted in M9.
+
+## 9. Open questions
+1. The owner's free key for one real-provider check (Gemini or Groq), run on a generated fixture only.
+2. SignPath (D74) needs a published release first, because it signs only projects "already released in the form that should be signed". Should v0.9.0 be published now as an unsigned beta release?
+
+## 10. Next step
+The owner reviews #12 and #8 to #13 in order. Then: a real-provider check; the first GitHub release; the SignPath application; and, after acceptance, signing wired into the installer job.
+
 - 2026-12-10 (session 21): the project summed up, at the owner's "continue from where we left off, and let's sum up that project".
   - Done: `docs/09-project-summary.md`: what was built, each milestone's state and evidence, the scorecard in both modes, safety as built, and what is open and whose it is. No code changed; every figure is taken from the reports and CI runs already in this log.
   - Tests and eval results: none run (docs only). The last CI, run 46269209814 on M9, is green.
