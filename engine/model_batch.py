@@ -28,7 +28,7 @@ import math
 import re
 from dataclasses import dataclass, field
 
-from engine import layout, policy as policy_module, prompts, rules_planner, text
+from engine import layout, policy as policy_module, prompts, redact, rules_planner, text
 from engine.guards import g6, g8
 
 RULE_MODEL = "model.classify"
@@ -124,6 +124,8 @@ class Batch:
     previewed: int = 0
     neutralised: int = 0
     left_out: list = field(default_factory=list)
+    # M10 (D76 (2)): numbers and addresses masked in the previews.
+    masked: int = 0
 
 
 def select(rows, scanned):
@@ -192,7 +194,7 @@ def _preview(root, scan_row):
 
 
 def render(selection, scanned, root, token, *, preview_chars=PREVIEW_CHARS,
-           preview_budget=PREVIEW_BUDGET):
+           preview_budget=PREVIEW_BUDGET, mask=False):
     """D34 and D44: one line per file, (b) files first, then (a), each in plan
     order. A (b) line has no preview: its type is the question, and its name
     is already on the line, so a preview would only repeat it."""
@@ -214,6 +216,12 @@ def render(selection, scanned, root, token, *, preview_chars=PREVIEW_CHARS,
             preview = ""
         else:
             preview = _preview(root, scan_row)[: max(0, min(preview_chars, budget))]
+            if mask:
+                # D76 (2): after the cut, so a number split by the cut is
+                # masked too if five of its digits remain; the mask is never
+                # longer than what it hides.
+                preview, hidden = redact.mask(preview)
+                batch.masked += hidden
         budget -= len(preview)
         batch.preview_chars_used += len(preview)
         batch.previewed += bool(preview)
@@ -249,6 +257,7 @@ def cap(batch, max_tokens):
         previewed=batch.previewed,
         neutralised=batch.neutralised,
         left_out=batch.ids[keep:],
+        masked=batch.masked,
     )
 
 

@@ -127,6 +127,7 @@ impl Engine {
                 .send_json(body.unwrap_or_else(|| serde_json::json!({}))),
             (Method::Put, body) => self.agent.put(&url).header("Authorization", &auth)
                 .send_json(body.unwrap_or_else(|| serde_json::json!({}))),
+            (Method::Delete, _) => self.agent.delete(&url).header("Authorization", &auth).call(),
         };
         let mut response = sent.map_err(|e| ApiError::local(format!("the engine did not answer: {e}")))?;
         let status = response.status().as_u16();

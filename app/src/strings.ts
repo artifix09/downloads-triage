@@ -69,6 +69,7 @@ export const t = {
     local: "Local model (Qwen3.5 4B, on this PC)",
     small: "Smaller model (Qwen3.5 2B, on this PC)",
     rules: "Rules only (no model)",
+    cloud: "A cloud model (your own key; previews leave this PC)",
   } as Record<string, string>,
   ruleOnly: "Sorting by rules only:",
   recoveryBanner:
@@ -222,6 +223,27 @@ export const t = {
     downloadHint: "You can keep using the app; sorting uses rules only until the download ends.",
     lowMemory: (gb: number) =>
       `This PC has ${gb} GB of memory. The local model needs about 8 GB, so rules only may work better here.`,
+  },
+  cloud: {
+    title: "A cloud model",
+    intro:
+      "Instead of the model on this PC, you can use a cloud model with your own key. Many providers have a free plan. The local model stays the default.",
+    provider: "Provider",
+    choose: "Choose a provider…",
+    noStorage: "Keys can only be saved on Windows, so the cloud model is not available here.",
+    keyLabel: "Your key",
+    keyHint: "Make a key on the provider's website, then paste it here. It is saved protected by Windows and never shown again.",
+    saveKey: "Save the key",
+    keySet: "A key is saved.",
+    removeKey: "Remove the key",
+    loadModels: "Show the provider's models",
+    model: "Model",
+    chooseModel: "Choose a model…",
+    warning: (company: string) =>
+      `If you use this, the names of your files and short previews of some of them are sent to ${company}. On free plans, ${company} may keep what is sent, have people read it, and use it to train its models. Files the app already knows are important, such as ID cards and bank statements, are never sent, and numbers such as ID, account and phone numbers are hidden in every preview.`,
+    consent: (name: string) => `I understand, and I want to use ${name}.`,
+    ready: (name: string) => `Ready. To use ${name}, choose "A cloud model" above.`,
+    notReady: "Until the provider, key, model and the box above are all set, sorting uses rules only in cloud mode.",
   },
   settings: {
     title: "Settings",

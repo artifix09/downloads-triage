@@ -11,7 +11,29 @@ pub enum Method {
     Get,
     Post,
     Put,
+    Delete,
 }
+
+/// A cloud provider's key on its way to the engine (M10, D79). Like the
+/// token, its `Debug` hides it and it is never serialised; the engine keeps
+/// it, and nothing ever sends it back.
+#[derive(Clone)]
+pub struct ApiKey(String);
+
+impl ApiKey {
+    pub fn new(value: String) -> Self {
+        ApiKey(value)
+    }
+}
+
+impl std::fmt::Debug for ApiKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApiKey(***)")
+    }
+}
+
+/// D78: the fixed list, the same as engine/cloud_providers.py.
+pub const PROVIDERS: &[&str] = &["gemini", "xai", "groq", "openrouter", "mistral", "openai"];
 
 /// One person's change to a plan line (engine/edits.py's fields).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +68,12 @@ pub enum Call {
     SetupCheck,
     SetupPullStatus,
     SetupPullStart,
+    // M10 (D75, D79): the cloud choice; the key goes in and never comes back.
+    CloudGet,
+    CloudSet { provider: String, model: Option<String>, consent: Option<bool> },
+    CloudKeySet { key: ApiKey },
+    CloudKeyRemove,
+    CloudModels,
 }
 
 const MAX_EDITS: usize = 5000;
@@ -76,6 +104,22 @@ fn short_text(value: &Option<String>) -> Result<(), String> {
         }
         _ => Ok(()),
     }
+}
+
+/// A model id as the provider lists it (engine/cloud.py's MODEL_NAME).
+fn model_name(value: &str) -> Result<&str, String> {
+    let mut chars = value.chars();
+    let ok = value.len() <= 100
+        && chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '@' | '+' | '-'));
+    if ok { Ok(value) } else { Err("that is not a model name".into()) }
+}
+
+/// 12 to 300 printable characters with no spaces (engine/cloud.py's API_KEY).
+fn api_key(value: &ApiKey) -> Result<&str, String> {
+    let key = value.0.as_str();
+    let ok = (12..=300).contains(&key.len()) && key.bytes().all(|b| (0x21..=0x7e).contains(&b));
+    if ok { Ok(key) } else { Err("a key is 12 to 300 characters, with no spaces".into()) }
 }
 
 impl Call {
@@ -135,8 +179,8 @@ impl Call {
             }
             SettingsGet => (Method::Get, "/settings".into(), None),
             SettingsSetMode { mode } => {
-                if !matches!(mode.as_str(), "local" | "small" | "rules") {
-                    return Err("the mode is local, small or rules".into());
+                if !matches!(mode.as_str(), "local" | "small" | "rules" | "cloud") {
+                    return Err("the mode is local, small, rules or cloud".into());
                 }
                 (Method::Put, "/settings".into(), Some(json!({ "mode": mode })))
             }
@@ -144,6 +188,26 @@ impl Call {
             SetupCheck => (Method::Get, "/setup".into(), None),
             SetupPullStatus => (Method::Get, "/setup/pull".into(), None),
             SetupPullStart => (Method::Post, "/setup/pull".into(), Some(json!({}))),
+            CloudGet => (Method::Get, "/cloud".into(), None),
+            CloudSet { provider, model, consent } => {
+                if !PROVIDERS.contains(&provider.as_str()) {
+                    return Err("that is not a provider on the list".into());
+                }
+                let mut body = json!({ "provider": provider });
+                if let Some(name) = model {
+                    if !name.is_empty() {
+                        model_name(name)?;
+                    }
+                    body["model"] = json!(name);
+                }
+                if let Some(answer) = consent {
+                    body["consent"] = json!(answer);
+                }
+                (Method::Put, "/cloud".into(), Some(body))
+            }
+            CloudKeySet { key } => (Method::Put, "/cloud/key".into(), Some(json!({ "key": api_key(key)? }))),
+            CloudKeyRemove => (Method::Delete, "/cloud/key".into(), None),
+            CloudModels => (Method::Post, "/cloud/models".into(), Some(json!({}))),
         })
     }
 }
@@ -153,6 +217,7 @@ impl Call {
 pub const PATHS: &[&str] = &[
     "/history", "/history/{}", "/history/{}/why/{}", "/start", "/plan", "/approve", "/edit",
     "/cancel", "/stop", "/undo", "/recover", "/settings", "/events", "/setup", "/setup/pull",
+    "/cloud", "/cloud/key", "/cloud/models",
 ];
 
 #[cfg(test)]
@@ -222,7 +287,8 @@ mod tests {
         assert!(edit("delete").request().is_err());
         assert!(edit("rename").request().is_err());
         assert!(Call::Recover { run_id: "r".into(), choice: "delete".into() }.request().is_err());
-        assert!(Call::SettingsSetMode { mode: "cloud".into() }.request().is_err());
+        assert!(Call::SettingsSetMode { mode: "gemini".into() }.request().is_err());
+        assert!(Call::SettingsSetMode { mode: "cloud".into() }.request().is_ok());
     }
 
     #[test]
@@ -244,7 +310,10 @@ mod tests {
             Call::Cancel, Call::Stop, Call::Undo { run_id: "r".into(), file_ids: None },
             Call::Recover { run_id: "r".into(), choice: "undo".into() }, Call::SettingsGet,
             Call::SettingsSetMode { mode: "rules".into() }, Call::Events, Call::SetupCheck,
-            Call::SetupPullStatus, Call::SetupPullStart,
+            Call::SetupPullStatus, Call::SetupPullStart, Call::CloudGet,
+            Call::CloudSet { provider: "groq".into(), model: None, consent: None },
+            Call::CloudKeySet { key: ApiKey::new("k".repeat(20)) }, Call::CloudKeyRemove,
+            Call::CloudModels,
         ];
         for call in calls {
             let path = call.request().unwrap().1;
@@ -252,5 +321,35 @@ mod tests {
                 .collect::<Vec<_>>().join("/");
             assert!(PATHS.contains(&shape.as_str()), "{shape}");
         }
+    }
+
+    #[test]
+    fn the_cloud_choice_takes_only_listed_providers_and_model_names() {
+        let set = |p: &str, m: &str| Call::CloudSet { provider: p.into(), model: Some(m.into()),
+                                                      consent: Some(true) };
+        let (method, path, body) = set("gemini", "models/gemini-flash").request().unwrap();
+        assert_eq!((method, path.as_str()), (Method::Put, "/cloud"));
+        assert_eq!(body.unwrap(), json!({"provider": "gemini", "model": "models/gemini-flash",
+                                         "consent": true}));
+        assert!(set("acme", "m").request().is_err());
+        assert!(set("https://evil.example", "m").request().is_err());
+        for bad in ["bad name", "-x", "m\n", &"m".repeat(101), "m\u{202e}"] {
+            assert!(set("groq", bad).request().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_key_is_checked_sent_once_and_never_shown() {
+        let key = ApiKey::new("AIza-test-key-0123456789".into());
+        let call = Call::CloudKeySet { key: key.clone() };
+        assert!(!format!("{call:?} {key:?}").contains("AIza"));
+        let (method, path, body) = call.request().unwrap();
+        assert_eq!((method, path.as_str()), (Method::Put, "/cloud/key"));
+        assert_eq!(body.unwrap(), json!({"key": "AIza-test-key-0123456789"}));
+        for bad in ["short", "has space in it 123", "tab\tkey-1234567", &"k".repeat(301)] {
+            assert!(Call::CloudKeySet { key: ApiKey::new(bad.into()) }.request().is_err(), "{bad:?}");
+        }
+        let (method, path, body) = Call::CloudKeyRemove.request().unwrap();
+        assert_eq!((method, path.as_str(), body), (Method::Delete, "/cloud/key", None));
     }
 }

@@ -82,7 +82,23 @@ export interface RunLines {
   acceptance: { lines: number; as_proposed: number } | null;
 }
 
-export type Mode = "local" | "small" | "rules";
+export type Mode = "local" | "small" | "rules" | "cloud";
+
+// M10 (D75, D79): the cloud choice. The key is never in it, only whether one is set.
+export interface CloudProvider {
+  id: string;
+  name: string;
+  company: string;
+}
+
+export interface CloudState {
+  provider: string;
+  model: string;
+  consent: boolean;
+  key_set: boolean;
+  key_storage: boolean;
+  providers: CloudProvider[];
+}
 
 // D70: the first-run check (GET /setup) and the model download.
 export interface SetupPull {

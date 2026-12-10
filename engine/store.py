@@ -737,7 +737,9 @@ def keep_row(conn, root, *, match_kind, pattern, created_at=None):
 
 # M7: the settings that exist, and their defaults. Nothing else can be stored:
 # not the root, not a guard number, not rename_enabled (D9, D51).
-SETTINGS = {"mode": "local"}
+SETTINGS = {"mode": "local",
+            # M10 (D75): the cloud choice. The key is never a setting (D79).
+            "cloud_provider": "", "cloud_model": "", "cloud_consent": ""}
 
 
 def get_setting(conn, root, name):

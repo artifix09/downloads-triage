@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from engine import graph, journal, model_batch, prompts, store
+from engine import graph, journal, model_batch, policy, prompts, store
 from graphkit import (
     FakeBatchModel,
     answer,
@@ -343,7 +343,7 @@ def test_the_prompt_version_and_model_digest_open_every_run(data_dir, root):
     assert prompts.CLASSIFY.sha256[:12] in header["output"]
     assert "fake-batch" in header["output"]
     assert "fake-digest" in header["output"]
-    assert "policy-4" in header["output"]
+    assert policy.VERSION in header["output"]
 
 
 def test_the_journal_chain_holds_after_a_whole_run(data_dir, root):

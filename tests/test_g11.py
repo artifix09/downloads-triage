@@ -82,9 +82,12 @@ def test_a_remote_destination_is_allowed_once_the_owner_turns_it_on():
     alone, which the brief turned into a refusal; see the section at the foot
     of this file."""
     paid = policy.changed(
-        policy.DEFAULT, cloud_model_enabled=True, cloud_api_key="sk-test"
+        policy.DEFAULT, cloud_model_enabled=True, cloud_api_key="sk-test",
+        cloud_provider="openai",
     )
-    assert g11.check_destination("https://api.example.com/v1", policy_=paid) is None
+    assert g11.check_destination("https://api.openai.com/v1", policy_=paid) is None
+    # D77 (M10): and only the chosen provider's own host.
+    assert g11.check_destination("https://api.example.com/v1", policy_=paid) is not None
 
 
 def test_the_default_policy_sends_nothing_anywhere():
@@ -269,9 +272,12 @@ def test_a_key_with_the_switch_off_opens_nothing_either():
 
 def test_the_owner_turning_it_on_properly_opens_it():
     paid = policy.changed(
-        policy.DEFAULT, cloud_model_enabled=True, cloud_api_key="sk-test"
+        policy.DEFAULT, cloud_model_enabled=True, cloud_api_key="sk-test",
+        cloud_provider="openai",
     )
-    assert g11.check_destination("https://api.example.com/v1", policy_=paid) is None
+    assert g11.check_destination("https://api.openai.com/v1", policy_=paid) is None
+    # D77 (M10): and only the chosen provider's own host.
+    assert g11.check_destination("https://api.example.com/v1", policy_=paid) is not None
 
 
 def test_only_previews_are_ever_sent():

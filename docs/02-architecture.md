@@ -17,7 +17,7 @@ Other components:
 - Windows OCR: built in, offline. Turns images and scans into text.
 - SQLite at %LOCALAPPDATA%\Triage: journal, plans, rules, LangGraph checkpoints.
 - Quarantine at Downloads\_Quarantine. It sits on the same drive, so moves are instant renames.
-- Cloud model: off by default. A paid key is the only switch, and only previews are sent.
+- Cloud model (M10, D75 to D79): off by default. The person may choose one provider from a fixed list, with their own key (free tiers included), after a warning that names the company. Only previews are sent, never a file the rules decided, with numbers and addresses masked (D76), and only to that provider's own HTTPS host (G11, D77). The key is stored with Windows DPAPI (D79).
 
 ## Harness engine
 - Orchestrator: a LangGraph state graph with six nodes in a fixed order: scan, classify, validate, approve (interrupt), apply, then done or undo.
@@ -36,5 +36,4 @@ Anything else needs approval. Record it in docs/04-decisions.md.
 - Hard scans: Qwen3-VL 8B (tag `qwen3-vl:8b`, 6.19 GB), only on machines with 16 GB of RAM or a 6 GB GPU.
 - Low-end machines: Qwen3.5 2B (tag `qwen3.5:2b`, 2.68 GB) or rule-only mode.
 - Tags and sizes checked against registry.ollama.ai on 2026-11-03 (M5, step B.1).
-- Optional: a paid cloud API through the model gateway.
-- Never: the free Gemini tier with real files. Its terms allow training on the data and human review.
+- Optional, the person's choice: a cloud model through the model gateway, from a fixed list (Gemini, Grok, Groq, OpenRouter, Mistral, OpenAI) over their OpenAI-compatible APIs, with the standard library's urllib (D78, no new dependency). Free tiers may train on what is sent and allow human review; the app says so before anything is sent (D75; this replaces the earlier "never the free Gemini tier").

@@ -23,7 +23,7 @@ File id: the id scan_folder hands out, and nothing else. It is opaque and sequen
 - G8 Untrusted content: names and previews are passed as labelled data. Only the plan schema can cause action.
 - G9 Fresh file: the hash must still match the scan before a move. If it doesn't, skip the file and log it.
 - G10 No overwrite: if the target exists, add a number to the name.
-- G11 Data leaving the PC: previews only. The local model is the default.
+- G11 Data leaving the PC: previews only. The local model is the default. With a cloud model chosen (M10), only the chosen provider's own HTTPS host may be sent anything, compared whole (D77); its previews are masked (D76).
 Every refusal is journaled with its guard id.
 
 ## Control flow

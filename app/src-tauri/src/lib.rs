@@ -34,6 +34,11 @@ macro_rules! app_commands {
             $crate::commands::setup_check,
             $crate::commands::setup_pull_status,
             $crate::commands::setup_pull_start,
+            $crate::commands::cloud_get,
+            $crate::commands::cloud_set,
+            $crate::commands::cloud_key_set,
+            $crate::commands::cloud_key_remove,
+            $crate::commands::cloud_models,
         ]
     };
 }
