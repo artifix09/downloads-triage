@@ -1,23 +1,38 @@
-# Downloads Triage Agent
+# Downloads Triage
 
-A Windows desktop app that sorts a person's Downloads folder. An LLM agent proposes a
-plan, the person approves it, and a separate executor with no LLM carries it out.
-Every action is journaled, and every action can be undone.
+A Windows desktop app that tidies the loose files in your Downloads folder, and never deletes anything.
 
-The design in `docs/` is the source of truth. Start with [CLAUDE.md](CLAUDE.md), which
-gives the reading order, the non-negotiable safety rules and the stack.
+A model proposes a plan: by default a free local model on your own PC, or just the built-in rules. You review the plan and approve it. Then a separate executor, with no AI in it, does the moves. Every step is written to a journal, and every move can be undone.
 
-## First-time setup
+Open source under the [MIT license](LICENSE). **Status: beta, not yet released.** The installer is unsigned for now, so Windows Smart App Control blocks it; see the [Code signing policy](CODE_SIGNING_POLICY.md).
 
+## What it does, and what it never does
+- It sorts your files into Important (ID, Finance, Education, Legal, Medical, Work), Documents, Images, Video and Audio, Installers, Archives, Other and Needs your look. Junk goes to a `_Quarantine` folder.
+- It finds important files, such as ID card scans, bank statements, degrees and contracts, even when their names say nothing. This uses detectors and Windows' own offline text recognition.
+- It **never** deletes, never overwrites, never runs commands, and never touches anything outside Downloads. It acts only on a plan you approved.
+- It works offline by default. Nothing leaves your PC unless you choose a cloud model in Settings ([privacy](CODE_SIGNING_POLICY.md#privacy)).
+- Undo puts every file back, checked by hash.
+
+## How it is built
+| Part | What it is |
+|---|---|
+| `app/` | Desktop app (Tauri 2, React, TypeScript). It has no file, shell or network permission and talks only to the engine on 127.0.0.1 |
+| `engine/` | Python 3.12 and LangGraph: scan, classify, validate, approve, apply, undo. Guards G1 to G11 are code, not prompt text |
+| `tools/` | Read-only MCP tool server, with its root fixed to Downloads |
+| `executor/` | The only code that writes files |
+| `evals/` | A generated 500-file test folder (fake data only), its answer key and the scoring |
+| `docs/` | The design, which is the source of truth: start with [CLAUDE.md](CLAUDE.md) |
+
+It was built milestone by milestone (M0 to M9); [docs/05-milestones.md](docs/05-milestones.md) lists them with their acceptance checks. Each pull request carries its milestone's report, with the evidence behind it.
+
+## Developing
 After cloning, point git at the repository's hooks:
 
 ```
 git config core.hooksPath .githooks
 ```
 
-`core.hooksPath` lives in `.git/config`, which is not committed, so every clone needs
-this once. It enables `.githooks/pre-push`, which refuses any push to `main`. Until it is
-set, the PreToolUse hook in `.claude/settings.json` refuses `git push` outright.
+`core.hooksPath` lives in `.git/config`, which is not committed, so every clone needs this once. It enables `.githooks/pre-push`, which refuses any push to `main`. Until it is set, the PreToolUse hook in `.claude/settings.json` refuses `git push` outright.
 
 Then, with [uv](https://docs.astral.sh/uv/) installed and nothing else:
 
@@ -27,34 +42,16 @@ uv run pytest
 
 uv fetches Python 3.12 and the locked dependencies on first run.
 
-| Doc | What it holds |
-|-----|---------------|
-| [docs/01-product-and-scope.md](docs/01-product-and-scope.md) | Problem, users, scope, categories, actions |
-| [docs/02-architecture.md](docs/02-architecture.md) | The five processes, boundaries, allowed dependencies, model choice |
-| [docs/03-harness-spec.md](docs/03-harness-spec.md) | The four tools, guards G1 to G11, control flow, journal, undo, memory |
-| [docs/04-decisions.md](docs/04-decisions.md) | Decisions D1 to D27, with reasons. The repository's copy is the source of truth (D27) |
-| [docs/05-milestones.md](docs/05-milestones.md) | Milestones M0 to M9 and their acceptance checks |
-| [docs/briefs/](docs/briefs/) | The architect's brief for each milestone, as handed over |
-| [docs/06-testing.md](docs/06-testing.md) | The 500-file fixture, the answer key, the pass marks |
-| [docs/07-progress.md](docs/07-progress.md) | Where the last session stopped |
-| [docs/08-review.md](docs/08-review.md) | The milestone report format and how it is judged |
-| [docs/diagrams/](docs/diagrams/) | System design, agent architecture, harness architecture, control flow, development loop |
-
-## Where it is
-
-M0 to M3 are merged: the repository and its guardrails, the 500-file fixture and the
-eval runner, the store, journal, executor and undo, and the scanner, detectors and
-rule-only planner. **M4, the MCP tool server and the guard pipeline, is in review.**
-
-There is no model yet. Two paths plan a real folder today, and both are driven from
-`python -m evals.cli` against a generated fixture in a temporary folder, never a real
-one:
+**Never run the engine on a real folder while developing.** Use a generated test folder in a temporary directory:
 
 ```
 python -m evals.cli build --out <empty temp folder> --seed 1729
-python -m evals.cli rules --data <folder> --root <fixture>   # M3: no tools, no model
-python -m evals.cli mock  --data <folder> --root <fixture>   # M4: the four tools over MCP
-python -m evals.cli apply --data <folder> --root <fixture> --run run-1 --plan plan-1
-python -m evals.cli undo  --data <folder> --root <fixture> --run run-1
-python -m evals.cli score --key <fixture>__answer_key.json --mode mock                           --data <folder> --root <fixture> --run run-1 --plan plan-1
+python -m evals.cli rules --data <folder> --root <fixture>
+python -m evals.cli score --key <fixture>__answer_key.json --mode rules --data <folder> --root <fixture> --run run-1 --plan plan-1
 ```
+
+## Contributing and security
+Issues and pull requests are welcome. Please read [CLAUDE.md](CLAUDE.md) first: its safety rules are not negotiable. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+
+## License
+[MIT](LICENSE). The installer also ships open-source components under their own licenses: CPython (PSF license), and the Python packages pinned in `uv.lock`.
