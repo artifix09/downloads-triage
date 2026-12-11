@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from engine import graph, journal, model_batch, policy, prompts, store
+from engine import classify, graph, journal, model_batch, policy, prompts, store
 from graphkit import (
     FakeBatchModel,
     answer,
@@ -230,14 +230,13 @@ def test_a_plan_under_the_g7_line_asks_once(data_dir, root):
 # Stopping with nothing changed.
 
 
-def test_a_model_that_is_down_twice_stops_the_run_with_no_plan(data_dir, root):
+def test_a_model_that_is_down_twice_leaves_the_rule_plan(data_dir, root):
+    """D80 (was: stops the run with no plan). tests/test_model_fallback.py."""
     before = manifest(root)
     model = FakeBatchModel(fail=2)
     status = graph.start(data_dir, root, RUN, deps(model))
-    assert status.finished
-    assert status.state["status"] == graph.STOPPED
-    assert status.state["stop_reason"] == graph.MODEL_IS_DOWN
-    assert status.plan_id is None
+    assert status.waiting_for == graph.WAITING_APPROVAL
+    assert status.state["classify_stats"]["fallback"] == graph.MODEL_IS_DOWN
     assert len(model.payloads) == 2  # docs/03: retry once
     assert manifest(root) == before
 
@@ -248,12 +247,13 @@ def test_a_model_down_once_is_retried(data_dir, root):
     assert status.waiting_for == graph.WAITING_APPROVAL
 
 
-def test_a_run_out_of_time_before_the_call_stops_without_asking(data_dir, root):
+def test_a_run_out_of_time_before_the_call_does_not_ask(data_dir, root):
+    """D80: the rule plan stands (was: the run stops)."""
     clock = iter([0.0] + [10_000.0] * 50)
     model = FakeBatchModel()
     status = graph.start(data_dir, root, RUN, deps(model, clock=lambda: next(clock)))
-    assert status.state["status"] == graph.STOPPED
-    assert status.state["stop_reason"] == graph.BUDGET
+    assert status.waiting_for == graph.WAITING_APPROVAL
+    assert status.state["classify_stats"]["fallback"] == classify.MODEL_LATE
     assert model.payloads == []
     refused = events(data_dir, RUN, "budget_refused")
     assert refused and refused[0]["rule_or_guard_id"] == "G3"
@@ -266,11 +266,13 @@ def test_a_call_that_blows_the_token_budget_stops_with_no_plan(data_dir, root):
     assert status.plan_id is None
 
 
-def test_a_call_that_runs_past_ten_minutes_stops_with_no_plan(data_dir, root):
+def test_a_call_that_runs_past_ten_minutes_leaves_the_rule_plan(data_dir, root):
+    """D80 (was: stops with no plan); the late answer is not used."""
     times = iter([0.0, 1.0] + [601.0] * 50)  # start, before the call, after it
     status = graph.start(data_dir, root, RUN, deps(FakeBatchModel(), clock=lambda: next(times)))
-    assert status.state["stop_reason"] == graph.BUDGET
-    assert status.plan_id is None
+    assert status.waiting_for == graph.WAITING_APPROVAL
+    assert status.state["classify_stats"]["fallback"] == classify.MODEL_LATE
+    assert not events(data_dir, RUN, classify.MODEL_DRAFT)
 
 
 def test_a_call_that_times_out_is_not_retried_once_the_time_is_spent(data_dir, root):
@@ -280,8 +282,8 @@ def test_a_call_that_times_out_is_not_retried_once_the_time_is_spent(data_dir, r
     model = FakeBatchModel(fail=2)
     status = graph.start(data_dir, root, RUN, deps(model, clock=lambda: next(times)))
     assert len(model.payloads) == 1
-    assert status.state["stop_reason"] == graph.BUDGET
-    assert status.plan_id is None
+    # D80: the rule plan stands (was: the run stops with no plan).
+    assert status.state["classify_stats"]["fallback"] == classify.MODEL_LATE
 
 
 def test_each_attempt_is_given_only_the_time_that_is_left(data_dir, root):

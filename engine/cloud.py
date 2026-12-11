@@ -48,6 +48,8 @@ LIMIT = "the provider's free limit was reached; try again later, or use the loca
 NO_ANSWER = "the provider did not answer properly; try again later"
 UNREACHABLE = "the provider could not be reached; check the internet connection"
 UNREADABLE = "the provider's answer could not be read"
+# Every sentence a CloudError may carry; D80 shows only these to the person.
+WORDS = frozenset({REFUSED, LIMIT, NO_ANSWER, UNREACHABLE, UNREADABLE})
 
 
 class CloudError(Exception):

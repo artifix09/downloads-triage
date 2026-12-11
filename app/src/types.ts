@@ -47,6 +47,8 @@ export interface Current {
   undo: Record<string, unknown> | null;
   classifier: string | null;
   rule_only_reason: string | null;
+  // D80: the model was late or failed, so the plan is the rules' own.
+  model_fallback?: string | null;
   edit_rounds: number;
   last_edit: { accepted: boolean; reason: string | null; edited?: number } | null;
 }

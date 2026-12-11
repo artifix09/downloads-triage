@@ -65,7 +65,8 @@ class StopRequested(Exception):
 
 
 class ModelDown(Exception):
-    """The model could not be reached twice. The run stops, having changed nothing."""
+    """The model could not be reached twice. Nothing has changed: the tool loop
+    stops, and the batch path keeps the rule plan (D80, engine/classify.py)."""
 
 
 @dataclass(frozen=True)

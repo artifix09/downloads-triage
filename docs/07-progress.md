@@ -11,6 +11,19 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-12-11 (session 22, later): D80, a late or failing model leaves the rule plan, at the owner's "make fix 1 but make sure i can add the api key of ai and work properly as well". Branch `d80-model-fallback`, off `m9-packaging`.
+  - What was found: the owner installed v0.9.0 and ran it on their own Downloads in local-model mode (the owner's run, not Claude Code's). The journal, read read-only, shows: scan of 454 files in 14 s; OCR of 125 images; a batch of 121 files sent at 1 min 54 s; Qwen3.5 4B answered after 8 min 24 s on a CPU-only PC (i7-8550U, Intel UHD 620, which Ollama does not use); total 10 min 18 s, so G3 stopped the run. No plan, no approval, nothing moved. The app showed only "Stopped.".
+  - Done, tests first:
+    - `engine/classify.py`: in the batch path, time running out (before, during or after the call) or a model that cannot be reached twice now leaves the D36 (4) rule plan, journaled as `model_fallback` under D80. The late answer is discarded. The reason is a fixed sentence, or engine/cloud.py's own words for a cloud failure (key refused, free limit, unreachable), never an exception's text. A blown token budget, G11, D44 and the person's Stop still stop the run.
+    - `engine/api/runs.py`: `/history`'s current run carries `model_fallback`.
+    - The page: the plan screen says "The AI model was not used, so this plan uses the rules only…" with the reason. The Done screen gives the reason of a run that stopped by itself.
+    - Docs: D80 (docs/04); docs/03's stop condition and its "Model down" row amended.
+  - Tests and eval results:
+    - New: `tests/test_model_fallback.py` (12), including two cloud-mode runs through the API against a provider answering 429 and 401: the plan still arrives, with the cloud's own words, and the key appears nowhere in the response. `app/src/test/fallback.test.tsx` (5).
+    - Changed, following D80, none weakened: in `tests/test_graph.py` four tests that pinned "stop with no plan" now pin the rule plan. Each keeps its other checks: retried once, no second ten minutes, G3 journaled, nothing moved. The token-budget stop is unchanged in `test_graph.py` and `test_batch_red_team.py`.
+    - The full Python suite locally: 2088 passed, 4 skipped (15 min 9 s). Vitest: 94 passed. Typecheck clean. The Rust host is unchanged (`history` passes the JSON through) and was not built locally (no VS Build Tools); CI builds it.
+  - Next step: CI on the branch, then a new installer for the owner. A real-provider check needs the owner's own free key, entered in the app. Then a cloud run on a generated fixture only.
+  - Open questions: whether to make the model batch smaller on slow PCs, so the local model finishes in time more often (needs measuring; for the architect).
 - 2026-12-11 (session 22): the first release, and the SignPath application, at the owner's "publish the release and set the description".
   - Done:
     - The owner turned on GitHub 2FA, merged #12 (to `main`) and #13 (to `m9-packaging`), and submitted the SignPath application. Steps 1, 2 and 4 of session 21's list are the owner's and are done.
