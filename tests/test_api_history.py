@@ -122,3 +122,39 @@ def test_it_only_reads(client, root):
     conn_before = lines_of(client, run_id)
     assert lines_of(client, run_id) == conn_before
     assert manifest(root) == before
+
+
+# D72: plan acceptance, the share of an approved plan's lines approved as
+# first proposed. A line the person changed carries the rule id person.edit
+# (D55); every other line is as the engine proposed it.
+
+
+def test_an_unedited_approved_plan_is_accepted_in_full(client):
+    run_id, plan = run_to_done(client)
+    acceptance = lines_of(client, run_id)["acceptance"]
+    assert acceptance == {"lines": len(plan["lines"]), "as_proposed": len(plan["lines"])}
+
+
+def test_each_edited_line_lowers_acceptance_by_one(client):
+    from test_api_runs import edit, line_for, waiting_for
+
+    run_id = start_and_wait(client)
+    plan = the_plan(client)
+    changes = [{"line_no": line_for(plan, "song.mp3")["line_no"], "action": "keep"},
+               {"line_no": line_for(plan, "notes.txt")["line_no"], "action": "move",
+                "category": "Important", "subfolder": "Work"}]
+    assert edit(client, plan, changes).status_code == 202
+    wait_for(client, waiting_for(graph.WAITING_APPROVAL))
+    edited = the_plan(client)
+    assert approve(client, edited).status_code == 202
+    wait_for(client, finished)
+    acceptance = lines_of(client, run_id)["acceptance"]
+    assert acceptance == {"lines": len(edited["lines"]), "as_proposed": len(edited["lines"]) - 2}
+
+
+def test_a_run_with_no_approved_plan_has_no_acceptance(client):
+    run_id = start_and_wait(client)
+    assert lines_of(client, run_id)["acceptance"] is None
+    assert client.post("/cancel", headers=AUTH, json={}).status_code == 202
+    wait_for(client, finished)
+    assert lines_of(client, run_id)["acceptance"] is None

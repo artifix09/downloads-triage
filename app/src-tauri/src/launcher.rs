@@ -1,10 +1,15 @@
 //! The host starts the engine and the engine dies with it (D62).
 //!
-//! M8 is a developer build. A debug build runs the engine from the repository
-//! with `uv`, on the temporary folders named by `TRIAGE_DEV_ROOT` and
-//! `TRIAGE_DEV_DATA`, and refuses to start without both, so no development
-//! run, by a person or an agent, can touch a real Downloads folder. A release
-//! build has no packaged engine until M9 and says so.
+//! A debug build runs the engine from the repository with `uv`, on the
+//! temporary folders named by `TRIAGE_DEV_ROOT` and `TRIAGE_DEV_DATA`, and
+//! refuses to start without both, so no development run, by a person or an
+//! agent, can touch a real Downloads folder.
+//!
+//! A release build (M9, D68) runs the packaged runtime the installer put among
+//! the app's resources: `engine-runtime\python.exe -I -m engine.api.server`,
+//! with `%LOCALAPPDATA%\Triage` as its data folder (D58). It passes no dev
+//! root, so the engine works on the person's Downloads (the Known Folder), and
+//! it ignores the dev variables entirely.
 //!
 //! The engine is one known program with fixed arguments and no shell. It is
 //! given a pipe on its standard input and `--watch-stdin`: when the host exits
@@ -20,6 +25,8 @@ use crate::client::Engine;
 use crate::handshake;
 
 pub const DEV_ROOT: &str = "TRIAGE_DEV_ROOT";
+pub const RUNTIME_DIR: &str = "engine-runtime";
+pub const DATA_DIR_NAME: &str = "Triage";
 pub const DEV_DATA: &str = "TRIAGE_DEV_DATA";
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(180);
 const EXIT_WAIT: Duration = Duration::from_secs(10);
@@ -52,12 +59,44 @@ fn inside_temp(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// Which kind of build is starting the engine.
+pub enum Build {
+    Debug,
+    /// The folder the installer put the app's resources in.
+    Release { resources: Option<PathBuf> },
+}
+
+fn runtime_python(runtime: &Path) -> PathBuf {
+    if cfg!(windows) { runtime.join("python.exe") } else { runtime.join("bin").join("python3") }
+}
+
+/// A release build: the packaged runtime, the person's data folder, no dev root.
+fn release_plan(resources: Option<PathBuf>, env: &dyn Fn(&str) -> Option<String>)
+    -> Result<LaunchPlan, String> {
+    let resources = resources.ok_or("the app's files could not be found; reinstall it")?;
+    let runtime = resources.join(RUNTIME_DIR);
+    let python = runtime_python(&runtime);
+    if !python.is_file() {
+        return Err("the app's engine is missing; reinstall the app".into());
+    }
+    let local = env("LOCALAPPDATA").filter(|v| !v.trim().is_empty())
+        .ok_or("the local application data folder is not set")?;
+    let data = Path::new(&local).join(DATA_DIR_NAME);
+    Ok(LaunchPlan {
+        program: python.display().to_string(),
+        args: vec![
+            "-I".into(), "-m".into(), "engine.api.server".into(),
+            "--data".into(), data.display().to_string(),
+            "--watch-stdin".into(),
+        ],
+        cwd: runtime,
+    })
+}
+
 /// What to run, or why nothing may be run.
-pub fn plan(debug: bool, env: &dyn Fn(&str) -> Option<String>) -> Result<LaunchPlan, String> {
-    if !debug {
-        return Err("This build has no engine yet: the packaged engine comes with the \
-                    installer (M9)."
-            .into());
+pub fn plan(build: Build, env: &dyn Fn(&str) -> Option<String>) -> Result<LaunchPlan, String> {
+    if let Build::Release { resources } = build {
+        return release_plan(resources, env);
     }
     let named = |name: &str| env(name).filter(|v| !v.trim().is_empty());
     let (root, data) = match (named(DEV_ROOT), named(DEV_DATA)) {
@@ -180,10 +219,53 @@ mod tests {
         (root, base.join("data"))
     }
 
+    fn release_resources(tag: &str, with_runtime: bool) -> PathBuf {
+        let base = std::env::temp_dir().join(format!("triage-release-{tag}-{}", std::process::id()));
+        let runtime = base.join(RUNTIME_DIR);
+        std::fs::create_dir_all(runtime.join("bin")).unwrap();
+        if with_runtime {
+            std::fs::write(runtime_python(&runtime), b"").unwrap();
+        }
+        base
+    }
+
     #[test]
-    fn a_release_build_starts_nothing_in_m8() {
-        let err = plan(false, &|_| None).unwrap_err();
-        assert!(err.contains("M9"));
+    fn a_release_build_runs_the_packaged_runtime_isolated_on_the_persons_data_folder() {
+        let resources = release_resources("ok", true);
+        let local = std::env::temp_dir().join("someone-local").display().to_string();
+        let env = HashMap::from([("LOCALAPPDATA", local.clone())]);
+        let p = plan(Build::Release { resources: Some(resources.clone()) }, &env_of(env)).unwrap();
+        assert_eq!(PathBuf::from(&p.program), runtime_python(&resources.join(RUNTIME_DIR)));
+        assert_eq!(&p.args[..3], &["-I", "-m", "engine.api.server"]);
+        assert_eq!(p.args[3], "--data");
+        assert_eq!(PathBuf::from(&p.args[4]), Path::new(&local).join(DATA_DIR_NAME));
+        assert_eq!(p.args.last().unwrap(), "--watch-stdin");
+        assert_eq!(p.args.len(), 6);
+        assert_eq!(p.cwd, resources.join(RUNTIME_DIR));
+    }
+
+    #[test]
+    fn a_release_build_ignores_the_dev_folders() {
+        let resources = release_resources("ignore", true);
+        let (root, data) = temp_pair("ignored");
+        let env = HashMap::from([("LOCALAPPDATA", "L".to_string()),
+                                 (DEV_ROOT, root.display().to_string()),
+                                 (DEV_DATA, data.display().to_string())]);
+        let p = plan(Build::Release { resources: Some(resources) }, &env_of(env)).unwrap();
+        assert!(!p.args.iter().any(|a| a == "--dev-root"));
+        assert!(!p.args.iter().any(|a| a.contains(&root.display().to_string())));
+    }
+
+    #[test]
+    fn a_release_build_with_no_runtime_or_no_data_folder_starts_nothing() {
+        let env = HashMap::from([("LOCALAPPDATA", "L".to_string())]);
+        let missing = release_resources("missing", false);
+        let err = plan(Build::Release { resources: Some(missing) }, &env_of(env.clone())).unwrap_err();
+        assert!(err.contains("reinstall"), "{err}");
+        assert!(plan(Build::Release { resources: None }, &env_of(env)).is_err());
+        let present = release_resources("nodata", true);
+        let err = plan(Build::Release { resources: Some(present) }, &env_of(HashMap::new())).unwrap_err();
+        assert!(err.contains("data folder"), "{err}");
     }
 
     #[test]
@@ -195,7 +277,7 @@ mod tests {
             HashMap::from([(DEV_DATA, data.display().to_string())]),
             HashMap::from([(DEV_ROOT, " ".to_string()), (DEV_DATA, data.display().to_string())]),
         ] {
-            let err = plan(true, &env_of(env)).unwrap_err();
+            let err = plan(Build::Debug, &env_of(env)).unwrap_err();
             assert!(err.contains(DEV_ROOT) && err.contains("never uses a real"), "{err}");
         }
     }
@@ -206,12 +288,12 @@ mod tests {
         let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
         for root in [home.clone(), repo_root().display().to_string()] {
             let env = HashMap::from([(DEV_ROOT, root.clone()), (DEV_DATA, data.display().to_string())]);
-            let err = plan(true, &env_of(env)).unwrap_err();
+            let err = plan(Build::Debug, &env_of(env)).unwrap_err();
             assert!(err.contains("not inside the temporary folder"), "{root}: {err}");
         }
         let temp = std::env::temp_dir().display().to_string();
         let env = HashMap::from([(DEV_ROOT, temp), (DEV_DATA, data.display().to_string())]);
-        assert!(plan(true, &env_of(env)).is_err(), "the temporary folder itself is refused");
+        assert!(plan(Build::Debug, &env_of(env)).is_err(), "the temporary folder itself is refused");
     }
 
     #[test]
@@ -219,7 +301,7 @@ mod tests {
         let (root, data) = temp_pair("args");
         let env = HashMap::from([(DEV_ROOT, root.display().to_string()),
                                  (DEV_DATA, data.display().to_string())]);
-        let p = plan(true, &env_of(env)).unwrap();
+        let p = plan(Build::Debug, &env_of(env)).unwrap();
         assert_eq!(p.program, "uv");
         assert_eq!(&p.args[..5], &["run", "--offline", "python", "-m", "engine.api.server"]);
         assert_eq!(p.args[5], "--dev-root");

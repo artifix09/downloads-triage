@@ -24,10 +24,11 @@ import time
 import traceback
 from pathlib import Path
 
-from engine import ollama_process, safe_root
+from engine import cloud, ollama_process, paths, safe_root, setup, store
 from engine.api import app as api_app
 from engine.api import models
 from engine.api import security
+from executor import undo
 
 
 def downloads_folder():
@@ -101,6 +102,20 @@ def watch_stdin(server, stream=None, *, stopping=None, grace=BACKSTOP_GRACE_SECO
     return thread
 
 
+def restore_quarantine(root, data_dir):
+    """D71: the executor's undo of every quarantine on this root. Prints
+    counts only: a file name is data, and the uninstaller shows nothing."""
+    conn = store.connect(data_dir)
+    try:
+        summary = undo.restore_quarantine(conn, root)
+    finally:
+        conn.close()
+    print(f"restored {summary['restored']}, left alone {summary['left_alone']}", flush=True)
+    # 0: everything went back. 2: some files were changed or moved since, and
+    # were left where they are; the uninstaller says so. (1 is an error.)
+    return 2 if summary["left_alone"] else 0
+
+
 def parse(argv):
     parser = argparse.ArgumentParser(prog="engine.api.server")
     parser.add_argument("--dev-root", help="a temporary fixture root, for development only")
@@ -111,6 +126,10 @@ def parse(argv):
     # exited or crashed), the engine shuts down through its normal exit path.
     parser.add_argument("--watch-stdin", action="store_true",
                         help="exit when standard input closes")
+    # D71: the uninstaller's one call. Restore the quarantine and exit; no
+    # server, no model, no token.
+    parser.add_argument("--restore-quarantine", action="store_true",
+                        help="put quarantined files back in Downloads, then exit")
     return parser.parse_args(argv)
 
 
@@ -125,6 +144,9 @@ def main(argv=None):
         root = downloads_folder()
     data_dir = Path(args.data)
 
+    if args.restore_quarantine:
+        return restore_quarantine(paths.resolve_real(Path(root)), data_dir)
+
     sock = security.bind_loopback()
     port = sock.getsockname()[1]
     token = security.make_token()
@@ -132,8 +154,12 @@ def main(argv=None):
     # and in any case when the engine exits (on Windows, also if it dies: the
     # server runs in a Job Object that is killed on close).
     atexit.register(ollama_process.release_all)
-    factory = models.factory(ollama_process.installed_command())
-    context = api_app.EngineContext(root=Path(root), data_dir=data_dir, deps_factory=factory)
+    command = ollama_process.installed_command()
+    # M10 (D75): the store keys the cloud choice on the root's real location.
+    cloud_settings = cloud.CloudSettings(data_dir, Path(root))
+    factory = models.factory(command, cloud=cloud_settings)
+    context = api_app.EngineContext(root=Path(root), data_dir=data_dir, deps_factory=factory,
+                                    setup=setup.Setup(command), cloud=cloud_settings)
     app = api_app.create_app(context, token=token, port=port)
 
     import uvicorn

@@ -5,6 +5,7 @@
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  CloudState,
   Edit,
   EngineEvent,
   EngineInfo,
@@ -13,6 +14,8 @@ import type {
   Plan,
   RunLines,
   Settings,
+  Setup,
+  SetupPull,
 } from "./types";
 
 export interface Bridge {
@@ -31,6 +34,15 @@ export interface Bridge {
   settings(): Promise<Settings>;
   setMode(mode: Mode): Promise<Settings>;
   follow(onEvent: (event: EngineEvent) => void): Promise<void>;
+  setup(): Promise<Setup>;
+  pullStatus(): Promise<SetupPull>;
+  startPull(): Promise<SetupPull>;
+  // M10: the key goes in once and never comes back (D79).
+  cloud(): Promise<CloudState>;
+  setCloud(provider: string, model?: string, consent?: boolean): Promise<CloudState>;
+  setCloudKey(key: string): Promise<{ key_set: boolean }>;
+  removeCloudKey(): Promise<{ key_set: boolean }>;
+  cloudModels(): Promise<{ models: string[] }>;
 }
 
 // The command names; app/src-tauri/build.rs and the capability file list the
@@ -51,6 +63,14 @@ export const COMMANDS = [
   "settings_get",
   "settings_set_mode",
   "follow_events",
+  "setup_check",
+  "setup_pull_status",
+  "setup_pull_start",
+  "cloud_get",
+  "cloud_set",
+  "cloud_key_set",
+  "cloud_key_remove",
+  "cloud_models",
 ] as const;
 
 export const tauriBridge: Bridge = {
@@ -74,6 +94,15 @@ export const tauriBridge: Bridge = {
     channel.onmessage = onEvent;
     await invoke("follow_events", { onEvent: channel });
   },
+  setup: () => invoke("setup_check"),
+  pullStatus: () => invoke("setup_pull_status"),
+  startPull: () => invoke("setup_pull_start"),
+  cloud: () => invoke("cloud_get"),
+  setCloud: (provider, model, consent) =>
+    invoke("cloud_set", { provider, model: model ?? null, consent: consent ?? null }),
+  setCloudKey: (key) => invoke("cloud_key_set", { key }),
+  removeCloudKey: () => invoke("cloud_key_remove"),
+  cloudModels: () => invoke("cloud_models"),
 };
 
 export function errorText(error: unknown): string {

@@ -80,7 +80,7 @@ def root(temp_area):
 def test_the_policy_carries_the_ocr_cap_and_the_image_limit():
     assert policy.DEFAULT.ocr_seconds == 60
     assert policy.DEFAULT.ocr_image_bytes == 10_000_000
-    assert policy.VERSION == "policy-4"
+    assert int(policy.VERSION.removeprefix("policy-")) >= 4  # policy-5 from M10
 
 
 def test_unavailable_off_windows(monkeypatch):

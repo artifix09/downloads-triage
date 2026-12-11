@@ -12,7 +12,7 @@ use tauri::ipc::Channel;
 use tauri::State;
 
 use crate::client::{ApiError, Engine};
-use crate::endpoints::{Call, EditItem};
+use crate::endpoints::{ApiKey, Call, EditItem};
 use crate::launcher::{self, LaunchPlan, Running};
 
 enum Status {
@@ -167,6 +167,55 @@ pub async fn settings_get(state: State<'_, EngineState>) -> Result<Value, ApiErr
 pub async fn settings_set_mode(state: State<'_, EngineState>, mode: String)
     -> Result<Value, ApiError> {
     blocking(&state, Call::SettingsSetMode { mode }).await
+}
+
+/// D70: the first-run check. It may borrow Ollama for a moment, so the page
+/// asks once and polls `setup_pull_status` during a download.
+#[tauri::command]
+pub async fn setup_check(state: State<'_, EngineState>) -> Result<Value, ApiError> {
+    blocking(&state, Call::SetupCheck).await
+}
+
+#[tauri::command]
+pub async fn setup_pull_status(state: State<'_, EngineState>) -> Result<Value, ApiError> {
+    blocking(&state, Call::SetupPullStatus).await
+}
+
+/// Starts the download of the engine's pinned model; the page cannot name one.
+#[tauri::command]
+pub async fn setup_pull_start(state: State<'_, EngineState>) -> Result<Value, ApiError> {
+    blocking(&state, Call::SetupPullStart).await
+}
+
+/// M10 (D75): the cloud choice. The answer says whether a key is set, never
+/// what it is (D79).
+#[tauri::command]
+pub async fn cloud_get(state: State<'_, EngineState>) -> Result<Value, ApiError> {
+    blocking(&state, Call::CloudGet).await
+}
+
+#[tauri::command]
+pub async fn cloud_set(state: State<'_, EngineState>, provider: String, model: Option<String>,
+                       consent: Option<bool>) -> Result<Value, ApiError> {
+    blocking(&state, Call::CloudSet { provider, model, consent }).await
+}
+
+/// The key goes to the engine, which stores it with Windows DPAPI; nothing
+/// ever sends it back to the page.
+#[tauri::command]
+pub async fn cloud_key_set(state: State<'_, EngineState>, key: String) -> Result<Value, ApiError> {
+    blocking(&state, Call::CloudKeySet { key: ApiKey::new(key) }).await
+}
+
+#[tauri::command]
+pub async fn cloud_key_remove(state: State<'_, EngineState>) -> Result<Value, ApiError> {
+    blocking(&state, Call::CloudKeyRemove).await
+}
+
+/// The provider's model list, fetched by the engine with the stored key.
+#[tauri::command]
+pub async fn cloud_models(state: State<'_, EngineState>) -> Result<Value, ApiError> {
+    blocking(&state, Call::CloudModels).await
 }
 
 /// The event stream (D52), passed on through a channel. Only the fields the

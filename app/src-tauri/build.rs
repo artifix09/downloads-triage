@@ -17,6 +17,14 @@ const COMMANDS: &[&str] = &[
     "settings_get",
     "settings_set_mode",
     "follow_events",
+    "setup_check",
+    "setup_pull_status",
+    "setup_pull_start",
+    "cloud_get",
+    "cloud_set",
+    "cloud_key_set",
+    "cloud_key_remove",
+    "cloud_models",
 ];
 
 fn main() {

@@ -104,6 +104,10 @@ ALLOWED = {
     # One Popen of `[*command, "serve"]` with shell=False, never anything the
     # agent can reach. Pinned by `test_the_only_popen_starts_ollama_serve`.
     "engine/ollama_process.py": frozenset({"Popen"}),
+    # M10 (D79): the key store writes one file, `<data>/cloud-key.bin`, in the
+    # data folder it is handed, never in Downloads; removing the key blanks
+    # it. Pinned by `test_the_key_store_writes_only_its_own_file`.
+    "engine/cloud.py": frozenset({"write_bytes", "mkdir"}),
 }
 
 # The executor is the only writer in the product, so every write primitive is
@@ -274,6 +278,8 @@ def test_the_allowlist_is_the_whole_story():
         "engine/api/server.py",
         # M7 (D54): one Popen of `ollama serve`, pinned by the test at the end.
         "engine/ollama_process.py",
+        # M10 (D79): the key file only, pinned by the test at the end.
+        "engine/cloud.py",
     }
 
 
@@ -414,3 +420,17 @@ def test_the_only_popen_starts_ollama_serve():
     assert [e.value for e in argv.elts[1:]] == ["serve"]
     shell = [k for k in call.keywords if k.arg == "shell"]
     assert len(shell) == 1 and shell[0].value.value is False
+
+
+def test_the_key_store_writes_only_its_own_file():
+    """engine/cloud.py may write, so the entry has to be precise: every write
+    is `self.path.write_bytes(...)`, and every mkdir is `self.path.parent`."""
+    tree = ast.parse((REPO / "engine" / "cloud.py").read_text(encoding="utf-8"))
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Attribute)
+             and node.func.attr in ("write_bytes", "mkdir")]
+    assert len(calls) >= 2
+    for call in calls:
+        target = ast.unparse(call.func.value)
+        expected = "self.path" if call.func.attr == "write_bytes" else "self.path.parent"
+        assert target == expected, f"line {call.lineno}: {ast.unparse(call)}"

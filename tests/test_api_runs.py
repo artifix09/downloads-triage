@@ -289,7 +289,9 @@ def test_history_lists_the_runs_newest_first(client):
 def test_the_default_mode_is_the_local_model(client):
     settings = client.get("/settings", headers=AUTH).json()
     assert settings["mode"] == "local"
-    assert set(settings["modes"]) == {"local", "small", "rules"}
+    # M10 (D75): the cloud mode joined them; it is rule-only until the person
+    # has chosen a provider, set a key and accepted the warning.
+    assert set(settings["modes"]) == {"local", "small", "rules", "cloud"}
 
 
 def test_the_mode_can_be_changed_and_is_kept(client, root, data_dir, factory):
@@ -299,7 +301,7 @@ def test_the_mode_can_be_changed_and_is_kept(client, root, data_dir, factory):
 
 
 @pytest.mark.parametrize("body", [
-    {"mode": "cloud"}, {"mode": 3}, {"root": "C:\\"}, {"rename_enabled": True},
+    {"mode": "gemini"}, {"mode": 3}, {"root": "C:\\"}, {"rename_enabled": True},
     {"mode": "rules", "g6": 0.1},
 ])
 def test_settings_refuse_anything_else(client, body):

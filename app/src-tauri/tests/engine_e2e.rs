@@ -91,7 +91,7 @@ fn tidy_edit_approve_follow_explain_and_undo_through_the_host() {
             _ => None,
         }
     };
-    let plan = launcher::plan(true, &env).expect("a launch plan for temporary folders");
+    let plan = launcher::plan(launcher::Build::Debug, &env).expect("a launch plan for temporary folders");
     let mut running = launcher::launch(&plan).expect("the engine starts and shakes hands");
     let engine = &running.engine;
 
@@ -182,6 +182,6 @@ fn tidy_edit_approve_follow_explain_and_undo_through_the_host() {
 
 #[test]
 fn a_debug_launch_without_the_dev_folders_starts_nothing() {
-    let err = launcher::plan(true, &|_| None).unwrap_err();
+    let err = launcher::plan(launcher::Build::Debug, &|_| None).unwrap_err();
     assert!(err.contains(DEV_ROOT));
 }

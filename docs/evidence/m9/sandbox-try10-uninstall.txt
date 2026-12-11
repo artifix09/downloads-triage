@@ -1,0 +1,8 @@
+   named: Close[ControlType.Pane, enabled=False, hwnd=197312]
+   named: Close[ControlType.Pane, enabled=True, hwnd=197312]
+   named: Uninstall[ControlType.Pane, enabled=True, hwnd=197312]
+   named: Yes[ControlType.Pane, enabled=True, hwnd=656018], Close[ControlType.Pane, enabled=False, hwnd=197312]
+   pressed Close by BM_CLICK (Exception calling "GetCurrentPattern" with "1" argument(s): "Unsupported Pattern.")
+   pressed Uninstall by BM_CLICK (Exception calling "GetCurrentPattern" with "1" argument(s): "Unsupported Pattern.")
+   pressed Yes by BM_CLICK (Exception calling "GetCurrentPattern" with "1" argument(s): "Unsupported Pattern.")
+﻿started C:\Users\WDAGUtilityAccount\AppData\Local\Downloads Triage\uninstall.exe as pid 5500

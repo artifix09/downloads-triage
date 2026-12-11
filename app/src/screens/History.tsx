@@ -91,6 +91,12 @@ export function HistoryScreen({ refresh }: { refresh?: () => void }) {
       <section className="history">
         <button className="link" onClick={() => setOpen(null)}>{t.history.back}</button>
         <h2>{when(open.started_at)}</h2>
+        {open.acceptance && open.acceptance.lines > 0 && (
+          // D72: the beta's measure, counts only; nothing leaves the PC.
+          <p className="acceptance">
+            {t.history.acceptance(open.acceptance.as_proposed, open.acceptance.lines)}
+          </p>
+        )}
         <ul>
           {open.lines.map((line) => (
             <Line key={line.line_no} run={open.run_id} line={line}

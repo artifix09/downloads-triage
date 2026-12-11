@@ -24,13 +24,13 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
-from engine import graph, journal, memory, paths, store, why
+from engine import cloud, edits as edits_module, graph, journal, memory, paths, store, why
 from engine.api import runs
 from executor import recovery
 from executor import undo as undo_module
 from engine.api.security import Door
 
-MODES = ("local", "small", "rules")
+MODES = ("local", "small", "rules", "cloud")
 
 # D52: what one event says about one journal entry. Never `input` or `output`:
 # they are free text and can hold file names, which reach the app only
@@ -54,6 +54,12 @@ class EngineContext:
     # event streams end at their next poll, so the shutdown never has to
     # cancel one in the middle of a read.
     stopping: threading.Event = field(default_factory=threading.Event)
+    # D70: the first-run check (engine/setup.py). The launcher supplies it;
+    # without one, the setup routes answer 503.
+    setup: Optional[Any] = None
+    # M10 (D75): the cloud choice and the key store (engine/cloud.py). The
+    # launcher supplies it; without one, the cloud routes answer 503.
+    cloud: Optional[Any] = None
 
     def __post_init__(self):
         # The store keys runs and settings on the root, so it is resolved to
@@ -341,6 +347,7 @@ def create_app(context, *, token, port, origins=()):
             run = dict(store.get_run(conn, run_id))
             plan_id = _plan_for_why(conn, run_id)
             lines = [] if plan_id is None else shown_lines(conn, run_id, plan_id)
+            approved = plan_id is not None and store.approval_for_plan(conn, plan_id) is not None
             outcome = _outcomes(conn, run_id)
             recovering = run_id in interrupted(conn)
         finally:
@@ -355,6 +362,13 @@ def create_app(context, *, token, port, origins=()):
             "recovery": "finish or undo" if recovering else None,
             "plan_id": plan_id,
             "lines": lines,
+            # D72: the share of the approved plan's lines approved as first
+            # proposed. A changed line carries person.edit (D55).
+            "acceptance": {
+                "lines": len(lines),
+                "as_proposed": sum(1 for line in lines
+                                   if line["rule_id"] != edits_module.PERSON_RULE),
+            } if approved else None,
         })
 
     async def explain(request):
@@ -422,6 +436,24 @@ def create_app(context, *, token, port, origins=()):
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache"})
 
+    async def setup_check(request):
+        """D70: Ollama, the pinned model and memory. May borrow Ollama for a
+        moment, so the page asks once, and polls /setup/pull during a pull."""
+        if context.setup is None:
+            return _error(503, "the first-run check is not available")
+        return JSONResponse(await run_in_threadpool(context.setup.status))
+
+    async def setup_pull(request):
+        if context.setup is None:
+            return _error(503, "the first-run check is not available")
+        if request.method == "GET":
+            return JSONResponse(context.setup.pull_status())
+        # Nothing in the body: the model is the pinned one, never the page's.
+        await _body(request, {})
+        if not context.setup.start_pull():
+            return _error(409, "a download is already running")
+        return JSONResponse(context.setup.pull_status(), status_code=202)
+
     async def settings(request):
         conn = connect()
         try:
@@ -440,6 +472,62 @@ def create_app(context, *, token, port, origins=()):
         return JSONResponse({"mode": mode, "modes": list(MODES), "editable": ["mode"],
                              "keep": saved["keep"], "rules": saved["rules"]})
 
+    async def cloud_settings(request):
+        """D75: the choice. The key is never in any answer (D79)."""
+        if context.cloud is None:
+            return _error(503, "the cloud model is not available")
+        conn = connect()
+        try:
+            if request.method == "PUT":
+                body = await _body(request, {"provider": (str, True), "model": (str, False),
+                                             "consent": (bool, False)})
+                try:
+                    context.cloud.choose(conn, body["provider"], body.get("model", ""),
+                                         consent=body.get("consent", False))
+                except ValueError as bad:
+                    raise BadRequest(str(bad)) from None
+            return JSONResponse(context.cloud.get(conn))
+        finally:
+            conn.close()
+
+    async def cloud_key(request):
+        if context.cloud is None:
+            return _error(503, "the cloud model is not available")
+        if request.method == "DELETE":
+            await _body(request, {})
+            context.cloud.remove_key()
+            return JSONResponse({"key_set": False})
+        body = await _body(request, {"key": (str, True)})
+        conn = connect()
+        try:
+            context.cloud.set_key(conn, body["key"])
+        except cloud.NeedsKey as missing:
+            return _error(409, str(missing))
+        except cloud.KeyUnavailable as unavailable:
+            return _error(409, str(unavailable))
+        except ValueError as bad:
+            raise BadRequest(str(bad)) from None
+        finally:
+            conn.close()
+        return JSONResponse({"key_set": True})
+
+    async def cloud_models(request):
+        if context.cloud is None:
+            return _error(503, "the cloud model is not available")
+        await _body(request, {})
+        conn = connect()
+        try:
+            fetch = context.cloud.models(conn)
+        except cloud.NeedsKey as missing:
+            return _error(409, str(missing))
+        finally:
+            conn.close()
+        try:
+            found = await run_in_threadpool(fetch)
+        except cloud.CloudError as failed:
+            return _error(502, str(failed))
+        return JSONResponse({"models": found})
+
     routes = [
         Route("/start", _guarded(start), methods=["POST"]),
         Route("/plan", _guarded(plan), methods=["GET"]),
@@ -453,7 +541,12 @@ def create_app(context, *, token, port, origins=()):
         Route("/history/{run_id}", _guarded(run_lines), methods=["GET"]),
         Route("/history/{run_id}/why/{line_no:int}", _guarded(explain), methods=["GET"]),
         Route("/settings", _guarded(settings), methods=["GET", "PUT"]),
+        Route("/setup", _guarded(setup_check), methods=["GET"]),
+        Route("/setup/pull", _guarded(setup_pull), methods=["GET", "POST"]),
         Route("/events", _guarded(events), methods=["GET"]),
+        Route("/cloud", _guarded(cloud_settings), methods=["GET", "PUT"]),
+        Route("/cloud/key", _guarded(cloud_key), methods=["PUT", "DELETE"]),
+        Route("/cloud/models", _guarded(cloud_models), methods=["POST"]),
     ]
     app = Starlette(
         routes=routes,

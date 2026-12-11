@@ -78,9 +78,43 @@ export interface RunLines {
   recovery: "finish or undo" | null;
   plan_id: string | null;
   lines: RunLine[];
+  // D72: for an approved plan, how many lines were approved as proposed.
+  acceptance: { lines: number; as_proposed: number } | null;
 }
 
-export type Mode = "local" | "small" | "rules";
+export type Mode = "local" | "small" | "rules" | "cloud";
+
+// M10 (D75, D79): the cloud choice. The key is never in it, only whether one is set.
+export interface CloudProvider {
+  id: string;
+  name: string;
+  company: string;
+}
+
+export interface CloudState {
+  provider: string;
+  model: string;
+  consent: boolean;
+  key_set: boolean;
+  key_storage: boolean;
+  providers: CloudProvider[];
+}
+
+// D70: the first-run check (GET /setup) and the model download.
+export interface SetupPull {
+  state: "idle" | "pulling" | "done" | "failed";
+  completed: number;
+  total: number;
+  error: string | null;
+}
+
+export interface Setup {
+  ollama: "not installed" | "not running" | "running" | "unknown";
+  model: { name: string; state: "ready" | "missing" | "different" | "unknown" };
+  memory_bytes: number | null;
+  download_url: string;
+  pull: SetupPull;
+}
 
 export interface Settings {
   mode: Mode;

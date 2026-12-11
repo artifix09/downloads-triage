@@ -43,5 +43,6 @@ Tests: pytest, the fixture builder, the eval runner. CI runs on Windows and Linu
 - executor/: the only code that writes files
 - app/: Tauri + React desktop app
 - evals/: fixture builder, answer key, eval runner
+- packaging/: builds the engine runtime the installer ships (M9, D68); never run against a real folder
 - tests/: the test suite, written from the acceptance criteria
 - docs/: the design (the source of truth)

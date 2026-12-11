@@ -3,7 +3,9 @@
   "identifier": "main",
   "description": "The main window may call the app's own commands and nothing else: no file system, shell, HTTP, dialog, opener or process (D61, docs/05 M8).",
   "local": true,
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "allow-engine-info",
     "allow-history",
@@ -19,6 +21,14 @@
     "allow-recover",
     "allow-settings-get",
     "allow-settings-set-mode",
-    "allow-follow-events"
+    "allow-follow-events",
+    "allow-setup-check",
+    "allow-setup-pull-status",
+    "allow-setup-pull-start",
+    "allow-cloud-get",
+    "allow-cloud-set",
+    "allow-cloud-key-set",
+    "allow-cloud-key-remove",
+    "allow-cloud-models"
   ]
 }

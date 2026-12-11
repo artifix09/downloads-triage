@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from engine import journal
+from engine import journal, store
 from executor import fault, operations
 
 # What a normal undo reverts: the operations an apply performed.
@@ -189,3 +189,29 @@ def undo_file_ids(conn, run_id, root, file_ids, *, redo=False):
         undoable(conn, run_id, redo=redo, file_ids=file_ids),
         redo,
     )
+
+
+QUARANTINE_EVENT = "quarantine_done"
+
+
+def restore_quarantine(conn, root):
+    """D71: put back every quarantined file on this root, and nothing else.
+
+    For every run on `root`, newest first, the `quarantine_done` entries not
+    yet undone go through the same undo as any other: G1's path gate, G9's
+    hash check (a file the person changed is left alone and counted), G10's
+    numbering. Files the tidy-up moved into categories stay where they are.
+    Counts only in the result: the uninstaller prints it, and a name is data.
+    """
+    restored = left_alone = 0
+    done_runs = []
+    for run in store.list_runs(conn, root):
+        run_id = run["run_id"]
+        rows = [row for row in undoable(conn, run_id) if row["event"] == QUARANTINE_EVENT]
+        if not rows:
+            continue
+        summary = _undo(conn, run_id, root, rows, False)
+        restored += len(summary["restored"])
+        left_alone += len(summary["left_alone"])
+        done_runs.append(run_id)
+    return {"restored": restored, "left_alone": left_alone, "runs": done_runs}
