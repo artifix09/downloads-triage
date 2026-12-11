@@ -38,7 +38,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from engine import journal, policy as policy_module
+from engine import cloud_providers, journal, policy as policy_module
 
 GUARD_ID = "G11"
 
@@ -73,7 +73,16 @@ def check_destination(destination, *, policy_=None):
     if host in LOCAL_HOSTS:
         return None
     if policy_module.cloud_allowed(policy_):
-        return None
+        # D77: with the cloud on, only the chosen provider's own host, over
+        # https, compared whole. Any other host stays refused.
+        provider = cloud_providers.PROVIDERS.get(policy_.cloud_provider)
+        scheme = urlsplit(str(destination)).scheme.lower()
+        if provider is not None and scheme == "https" and host == provider.host:
+            return None
+        return (
+            f"{GUARD_ID}: {host or destination!r} is not the chosen cloud provider's"
+            " own https host; the cloud model may send only there (D77)"
+        )
 
     return (
         f"{GUARD_ID}: {host or destination!r} is not this machine, and the cloud"

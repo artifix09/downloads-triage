@@ -160,6 +160,7 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
     rendered = model_batch.render(
         selection, scanned, root, token,
         preview_chars=policy_.preview_chars, preview_budget=policy_.preview_budget,
+        mask=policy_.mask_previews,
     )
     system = model_batch.system_prompt(token)
     capped = model_batch.cap(
@@ -202,7 +203,9 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
         conn, run_id, actor="agent", event=MODEL_BATCH_SENT, input_=endpoint,
         output_=(f"{len(capped.ids)} file(s): {stats['set_a']} set (a), {stats['set_b']}"
                  f" set (b), {capped.previewed} previewed, {capped.neutralised} marker(s)"
-                 f" escaped, {stats['prompt_chars']} characters"),
+                 f" escaped, {stats['prompt_chars']} characters"
+                 + (f", {capped.masked} number(s) or address(es) masked (D76)"
+                    if policy_.mask_previews else "")),
     )
     session = toolcalls.open_session(conn, run_id, root, plan_id=draft, policy_=policy_)
 

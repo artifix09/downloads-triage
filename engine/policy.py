@@ -39,7 +39,8 @@ from engine import scan
 # model's batch; the mock-only tool loop keeps 400,000 (D38 addendum).
 # policy-4 (M6 B.1): Windows OCR's per-run time cap and per-image size limit
 # joined them.
-VERSION = "policy-4"
+# policy-5 (M10, D76, D77): the cloud provider and the preview masking joined them.
+VERSION = "policy-5"
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,13 @@ class Policy:
     # reads the pair, so there is one answer to "may anything leave?".
     cloud_model_enabled: bool = False
     cloud_api_key: str = ""
+    # M10 (D77): the chosen provider. G11 allows only its own HTTPS host. The
+    # key itself never lives here (D79): `cloud_api_key` holds only a marker
+    # that one is stored, so a policy can be printed or journaled safely.
+    cloud_provider: str = ""
+    # M10 (D76 (2)): mask long digit runs and email addresses in every
+    # preview. On for every cloud run.
+    mask_previews: bool = False
 
     # G3.
     tool_calls: int = 40

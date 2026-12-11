@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { Bridge } from "../bridge";
-import type { Current, History, Plan, PlanLine, RunLines, Settings, Setup, SetupPull } from "../types";
+import type { CloudState, Current, History, Plan, PlanLine, RunLines, Settings, Setup, SetupPull } from "../types";
 
 export function line(over: Partial<PlanLine> = {}): PlanLine {
   return {
@@ -90,6 +90,21 @@ export function setupStatus(over: Partial<Setup> = {}): Setup {
   };
 }
 
+export function cloudState(over: Partial<CloudState> = {}): CloudState {
+  return {
+    provider: "",
+    model: "",
+    consent: false,
+    key_set: false,
+    key_storage: true,
+    providers: [
+      { id: "gemini", name: "Gemini", company: "Google" },
+      { id: "groq", name: "Groq", company: "Groq" },
+    ],
+    ...over,
+  };
+}
+
 export function fakeBridge(over: Partial<Bridge> = {}): Bridge {
   const history: History = { runs: [], current: null };
   return {
@@ -111,6 +126,12 @@ export function fakeBridge(over: Partial<Bridge> = {}): Bridge {
     setup: vi.fn(async () => setupStatus()),
     pullStatus: vi.fn(async () => pull()),
     startPull: vi.fn(async () => pull({ state: "pulling" })),
+    cloud: vi.fn(async () => cloudState()),
+    setCloud: vi.fn(async (provider, model, consent) =>
+      cloudState({ provider, model: model ?? "", consent: consent ?? false })),
+    setCloudKey: vi.fn(async () => ({ key_set: true })),
+    removeCloudKey: vi.fn(async () => ({ key_set: false })),
+    cloudModels: vi.fn(async () => ({ models: ["gemini-flash", "gemini-pro"] })),
     ...over,
   };
 }

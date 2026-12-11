@@ -45,5 +45,9 @@ Each milestone is one branch and one pull request. A milestone is done only when
 - Goal: one installer with no admin prompt. A first-run check for Ollama, with the model download. Rule-only mode while the model downloads. A clean uninstall that offers to restore the quarantine.
 - Accept: installs and runs on a clean Windows 11 VM with 8 GB of RAM. 5 beta users reach 85% or more plan acceptance.
 
+## M10 Model choice: local model or a cloud API
+- Goal: the person chooses the local model (the default), rule-only, or a cloud model from a fixed list (Gemini, Grok, Groq, OpenRouter, Mistral, OpenAI) with their own key, free tiers included (D75 to D79). Nothing leaves until they choose a provider, enter a key and accept a warning.
+- Accept: G11 refuses every host but loopback and the chosen provider's own. The key is never readable through the API, the store or the journal. A cloud batch holds no file the rules decided, and its previews are masked. A cloud-mode run against a fake provider meets the docs/06 pass marks.
+
 ## Milestone brief format (the architect writes one before each milestone)
 Goal, files and folders in scope, acceptance checks, out of scope, links to the relevant spec sections, and open questions.
