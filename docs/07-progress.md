@@ -11,6 +11,14 @@ Update this at the end of every session. Newest entry first.
 - Open questions for the product owner or architect:
 
 ## Entries
+- 2026-12-11 (session 22): the first release, and the SignPath application, at the owner's "publish the release and set the description".
+  - Done:
+    - The owner turned on GitHub 2FA, merged #12 (to `main`) and #13 (to `m9-packaging`), and submitted the SignPath application. Steps 1, 2 and 4 of session 21's list are the owner's and are done.
+    - The repository's description was set to the tagline given in the application.
+    - **v0.9.0 was published as a GitHub pre-release, unsigned**: https://github.com/artifix09/downloads-triage/releases/tag/v0.9.0. The tag is on `4172083` (the #13 merge on `m9-packaging`; `main` does not have M9 or M10 yet). The asset is `Downloads-Triage_0.9.0_x64-setup.exe`, 28,887,567 bytes, sha256 `99fb5bbfe2036845d7c7857200be2f0fed72f0e45e0da0763483bed22e05e2d9`, taken unchanged from that commit's CI run. GitHub's own digest of the uploaded asset matches. The notes say it is unsigned, warn against turning Smart App Control off, link the code signing policy and its privacy section, and quote SignPath's attribution line as the line future signed releases will carry.
+  - Tests and eval results: no code changed. CI run 48826216950 on `4172083`, all green: tests (windows-latest) 2076 passed, 4 skipped; tests (ubuntu-latest) 2053 passed, 27 skipped; app on both; installer (windows-latest).
+  - Next step: SignPath's answer (the owner's). After acceptance, wire signing into the installer job, then do a signed Sandbox re-run with Smart App Control on. #11 leaves draft and is merged when the owner decides. A real-provider check of M10 with the owner's free key; the M8 tester session; the five beta users.
+  - Open questions: the application's weak point is reputation, since the repository has no stars, forks or users yet. If SignPath declines for that reason, the beta comes first and the application is sent again.
 - 2026-12-10 (session 21, later): open source, free signing prepared, and M10 (model choice), at the owner's "make it open source … not even a penny … give the choice … API like Grok, Gemini etc. or local LLM".
   - Done:
     - **Open source** (D74): MIT, README, `CODE_SIGNING_POLICY.md` (SignPath's exact attribution wording, roles, privacy statement) and `SECURITY.md`, in #12 off `main`. A scan of all history found no secret, token or personal path; the commit author emails are public now, which the owner accepted. The repository is **public**, and private vulnerability reporting is on.
