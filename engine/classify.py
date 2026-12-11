@@ -34,6 +34,7 @@ from typing import Optional
 
 from engine import (
     agent_loop,
+    cloud,
     gateway,
     journal,
     model_batch,
@@ -54,6 +55,13 @@ MODEL_NOT_NEEDED = "model_not_needed"
 MODEL_NOT_USED = "model_not_used"
 # M7 B.2: the person pressed Stop.
 PERSON_STOPPED = "the person pressed Stop"
+# D80: a model that is late or cannot be reached leaves the rule plan, as
+# D36 (4) does for an answer that cannot be parsed. The reason is always the
+# app's own words: a fixed sentence here, or engine/cloud.py's (D78), never the
+# text of an exception, which may carry a file name or a server's message.
+MODEL_FALLBACK = "model_fallback"
+MODEL_LATE = "the model did not answer within the run's 10 minutes"
+MODEL_UNREACHABLE = MODEL_IS_DOWN
 STOP_POLL_SECONDS = 0.05
 
 
@@ -123,6 +131,14 @@ def _budget_spent(conn, run_id, reason):
     )
 
 
+def _fallback_reason(error):
+    """D80: what the person is told. A CloudError carries the app's own words."""
+    cause = error.__cause__ if error is not None else None
+    if isinstance(cause, cloud.CloudError) and str(cause) in cloud.WORDS:
+        return str(cause)
+    return MODEL_UNREACHABLE
+
+
 def _time_left(policy_, started_at, clock):
     return policy_.run_seconds - (clock() - started_at)
 
@@ -149,6 +165,24 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
     def store_draft(lines):
         rules_planner.write_plan(conn, run_id, draft, lines, rename_enabled=policy_.rename_enabled)
         store.set_plan_status(conn, draft, store.PLAN_DRAFT)
+
+    def rule_plan(reason, left_out, *, calls=0, tokens=0, stats_=None):
+        # D80: nothing the model said is used. The plan is the one D36 (4)
+        # keeps for an unparseable answer: the rules' lines, with set (b)
+        # files in Needs your look, judged by validate like any other.
+        journal.append(
+            conn, run_id, actor="guard", event=MODEL_FALLBACK, rule_or_guard_id="D80",
+            output_=(f"{reason}; nothing the model said is used; the rule plan stands and"
+                     " set (b) files go to Needs your look"),
+        )
+        lines, events = model_batch.merge(
+            rows, selection, scanned, [], left_out=left_out, floor=policy_.confidence_floor,
+        )
+        validate.journal_events(conn, run_id, events)
+        store_draft(lines)
+        out = dict(stats_ or {})
+        out["fallback"] = reason
+        return Classified(draft, calls=calls, tokens=tokens, stats=out)
 
     if not selection.set_a and not selection.set_b:
         journal.append(conn, run_id, actor="agent", event=MODEL_NOT_NEEDED,
@@ -197,7 +231,7 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
 
     if _time_left(policy_, started_at, clock) <= 0:
         _budget_spent(conn, run_id, g3.OUT_OF_TIME)
-        return Classified(None, BUDGET, stats=stats)
+        return rule_plan(MODEL_LATE, capped.left_out, stats_=stats)
 
     journal.append(
         conn, run_id, actor="agent", event=MODEL_BATCH_SENT, input_=endpoint,
@@ -226,11 +260,11 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
         return Classified(None, G11_REFUSED, stats=stats)
     except gateway.StopRequested:
         return Classified(None, PERSON_STOPPED, calls=1, stats=stats)
-    except gateway.ModelDown:
+    except gateway.ModelDown as error:
         if _time_left(policy_, started_at, clock) <= 0:
             _budget_spent(conn, run_id, g3.OUT_OF_TIME)
-            return Classified(None, BUDGET, calls=1, stats=stats)
-        return Classified(None, MODEL_IS_DOWN, calls=1, stats=stats)
+            return rule_plan(MODEL_LATE, capped.left_out, calls=1, stats_=stats)
+        return rule_plan(_fallback_reason(error), capped.left_out, calls=1, stats_=stats)
 
     # The marker token stays random (D35): one built from the run id could be
     # guessed and forged by a file. For replay it is journaled, but only now,
@@ -256,7 +290,7 @@ def batch(conn, run_id, root, plan_id, *, model, endpoint, policy_, started_at, 
         return Classified(None, BUDGET, calls=1, tokens=tokens, stats=stats)
     if _time_left(policy_, started_at, clock) < 0:
         _budget_spent(conn, run_id, g3.OUT_OF_TIME)
-        return Classified(None, BUDGET, calls=1, tokens=tokens, stats=stats)
+        return rule_plan(MODEL_LATE, capped.left_out, calls=1, tokens=tokens, stats_=stats)
 
     # D45: plain lines, each parsed on its own. A cut-off answer keeps every
     # complete line before the cut (this amends D36 (4) for the batch).

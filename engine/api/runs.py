@@ -140,6 +140,9 @@ class RunManager:
             "rule_only_reason": (current.deps.classifier.reason
                                  if current.deps is not None
                                  and current.deps.classifier.kind == "rules" else None),
+            # D80: the model was late or failed, so the plan is the rules' own;
+            # the reason is the app's own words (engine/classify.py).
+            "model_fallback": (values.get("classify_stats") or {}).get("fallback"),
             "edit_rounds": values.get("edit_rounds", 0),
             "last_edit": values.get("last_edit"),
         }

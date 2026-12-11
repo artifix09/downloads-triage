@@ -171,6 +171,11 @@ export function PlanReview({ current, refresh }: { current: Current; refresh: ()
     <section className="plan">
       <h2>{t.plan.title}</h2>
       <p>{t.plan.intro(plan.lines.length)}</p>
+      {current.model_fallback && (
+        <p className="note" role="status">
+          {t.plan.fallback} {t.plan.fallbackWhy} <SafeText text={current.model_fallback} />
+        </p>
+      )}
       {current.last_edit && !current.last_edit.accepted && (
         <div className="banner warning" role="alert">
           <strong>{t.plan.editRefused}</strong> <SafeText text={current.last_edit.reason} />

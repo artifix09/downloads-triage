@@ -91,6 +91,8 @@ export const t = {
   },
   plan: {
     title: "Your plan",
+    fallback: "The AI model was not used, so this plan uses the rules only. Check it as usual.",
+    fallbackWhy: "Why:",
     intro: (n: number) =>
       `${n} file${n === 1 ? "" : "s"}. Check the plan, change any line you disagree with, then approve.`,
     approve: "Approve and tidy",
@@ -172,6 +174,7 @@ export const t = {
     recovered: "The interrupted tidy-up is settled.",
     cancelled: "Nothing was moved.",
     stopped: "Stopped.",
+    stoppedWhy: "Why:",
     stoppedMoved: "Files moved before you pressed Stop stay moved. You can undo them.",
     halted: "Something went wrong while moving files, so the app stopped.",
     keepAsIs: "Keep things as they are",

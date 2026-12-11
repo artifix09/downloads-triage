@@ -50,6 +50,7 @@ export function current(over: Partial<Current> = {}): Current {
     undo: null,
     classifier: "qwen3.5:4b",
     rule_only_reason: null,
+    model_fallback: null,
     edit_rounds: 0,
     last_edit: null,
     ...over,

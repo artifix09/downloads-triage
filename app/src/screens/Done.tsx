@@ -5,6 +5,9 @@ import { SafeText } from "../names";
 import { t } from "../strings";
 import type { Current, RunLines } from "../types";
 
+// engine/classify.py PERSON_STOPPED: the person's own Stop.
+const PERSON_STOPPED = "the person pressed Stop";
+
 export function Done({ current, refresh, onHome }: {
   current: Current;
   refresh: () => void;
@@ -53,6 +56,7 @@ export function Done({ current, refresh, onHome }: {
 
   let headline: string;
   let detail: string | null = null;
+  let reason: string | null = null;
   if (undo) {
     headline = count("left_alone") === 0 ? t.done.undone : t.done.undoPartial;
   } else if (current.task === "recover" && current.state === "finished") {
@@ -65,6 +69,10 @@ export function Done({ current, refresh, onHome }: {
   } else if (current.status === "stopped") {
     headline = t.done.stopped;
     detail = moved.length ? t.done.stoppedMoved : null;
+    // A run that stopped by itself says why; the person's own Stop needs no echo.
+    if (current.stop_reason && current.stop_reason !== PERSON_STOPPED) {
+      reason = current.stop_reason;
+    }
   } else if (current.status === "cancelled") {
     headline = t.done.cancelled;
   } else if (current.status === "undone") {
@@ -77,6 +85,7 @@ export function Done({ current, refresh, onHome }: {
     <section className="done">
       <h2>{headline}</h2>
       {detail && <p><SafeText text={detail} /></p>}
+      {reason && <p>{t.done.stoppedWhy} <SafeText text={reason} /></p>}
       {undo && (
         <ul className="counts">
           <li>{t.done.putBack(count("restored"))}</li>
