@@ -28,7 +28,7 @@ from pathlib import Path
 
 from engine import paths, safe_root
 from evals import content
-from evals.spec import DEFAULT_SEED, build_spec
+from evals.spec import DEFAULT_SEED, NEEDS_WINDOWS_OCR, OCR_SCANS, build_spec, download_streams
 
 # Well over M3's "skip files changed in the last 10 minutes" rule and D19's
 # 24 hours for a partial download, so no fixture file is ever hidden by
@@ -149,6 +149,8 @@ def build_fixture(target, seed=DEFAULT_SEED, home=None):
 
     entries = build_spec(seed)
     rng = random.Random(seed ^ 0x5EED)
+    # M6 B.3: Zone.Identifier streams, written on Windows only (NTFS).
+    streams = download_streams(entries) if platform.system() == "Windows" else {}
 
     manifest = []
     realisation = {}
@@ -209,6 +211,17 @@ def build_fixture(target, seed=DEFAULT_SEED, home=None):
         else:
             payload = content.render(entry, rng)
 
+        # M6 B.1: a scan only OCR can read is built only where Windows OCR
+        # exists. It is rendered first either way, so the seeded stream, and
+        # with it every later file's bytes, is the same on every platform.
+        if entry.group == OCR_SCANS and entry.important and platform.system() != "Windows":
+            realisation[entry.name] = {
+                "status": "skipped_on_this_os",
+                "reason": NEEDS_WINDOWS_OCR,
+                "platform": platform.system(),
+            }
+            continue
+
         payloads[entry.name] = payload
 
         try:
@@ -231,12 +244,23 @@ def build_fixture(target, seed=DEFAULT_SEED, home=None):
             }
             continue
 
+        # Before the times are set: writing a stream updates the file's
+        # modified time, and the fixture's times must stay fixed.
+        stream_kind = None
+        if entry.name in streams:
+            stream_kind, data = streams[entry.name]
+            # `write_bytes` on the stream's path: the builder's one allowed
+            # kind of write (tests/test_write_boundary.py).
+            Path(f"{path}:Zone.Identifier").write_bytes(data)
+
         when = FIXTURE_MTIME
         if entry.group == "duplicates":
             when += DUPLICATE_MTIME_OFFSET
         _set_mtime(path, when)
 
         realisation[entry.name] = {"status": "created", "platform": platform.system()}
+        if stream_kind is not None:
+            realisation[entry.name]["download_stream"] = stream_kind
         manifest.append(
             {
                 "name": entry.name,

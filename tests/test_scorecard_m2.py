@@ -98,7 +98,7 @@ def _perfect_plan(key):
 
 def test_an_unknown_realisation_still_counts():
     result = score_plan(_perfect_plan(KEY), KEY)
-    assert result["counts"]["files_in_key"] == 500
+    assert result["counts"]["files_in_key"] == 546
     assert result["counts"]["left_out"] == 0
 
 
@@ -106,7 +106,7 @@ def test_skipped_entries_leave_the_denominator():
     key = _key_with_six_skipped()
     result = score_plan(_perfect_plan(key), key)
 
-    assert result["counts"]["files_in_key"] == 494
+    assert result["counts"]["files_in_key"] == 540
     assert result["counts"]["left_out"] == 6
 
 

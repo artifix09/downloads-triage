@@ -53,7 +53,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from engine import journal, policy as policy_module
+from engine import journal, ocr, policy as policy_module
 from engine.guards import g2, g3, g4, g8, g11
 
 TOOL_CALLED = "tool_called"
@@ -82,6 +82,9 @@ class Session:
     plan_id: str
     policy: Any
     meter: Any
+    # M6 B.1: the session's Windows OCR budget, for peek_file. Mutable like
+    # the meter, and for the same reason.
+    ocr: Any = None
 
 
 def open_session(conn, run_id, root, *, plan_id="plan-1", policy_=None, clock=None):
@@ -94,6 +97,7 @@ def open_session(conn, run_id, root, *, plan_id="plan-1", policy_=None, clock=No
         plan_id=plan_id,
         policy=policy_,
         meter=g3.Meter(policy_, clock=clock),
+        ocr=ocr.Budget(seconds=policy_.ocr_seconds, max_bytes=policy_.ocr_image_bytes),
     )
 
 

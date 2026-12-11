@@ -1,4 +1,4 @@
-"""The fixture as pure data: 500 entries, no filesystem, no OS.
+"""The fixture as pure data: 546 entries (500 before M6), no filesystem, no OS.
 
 This module is deliberately separate from `builder.py`. Everything here is
 derived from the seed alone, so the "logical fixture" — names, groups,
@@ -35,14 +35,33 @@ DEFAULT_SEED = 1729
 #   15a8af4ea4c19120fe422ae51df8c86f556d97afba9152d5a89eaef9a6d377ed  M2
 #   ad1f1a966e91c5067cf061c8db0bbe626cc6a2b738e4bf44727b6b04e85b054d  D17 + D20
 #   9f29e5c723847d4d5a13510fe552ab11a5cd3a101ea1d5bdbe5911bce8f36b01  D22
+#   bbcafdb5701aab1e059f71f933288fa7abe599d567247b0bf7ee56afe841dbfa  M6: D39 + B.1
 #
 # D17 resized the long name from 180 to 160 and D20 split the duplicates; D22
 # then changed one answer, the long-name file's category. D23 moved no value
 # here at all: it changed the bytes the builder writes, and file bytes are
 # deliberately outside the logical manifest because they differ by platform.
+#
+# M6 changed it once more: D39 added 20 hidden important documents and 10
+# unknown-type files, and B.1 added 16 synthetic scans, all appended after the
+# 500 older entries. The older 500 still hash to the D22 value on their own
+# (tests/test_fixture_m6.py), so no older name or answer moved. The download
+# streams (B.3) are outside `Entry`, so they moved nothing here.
 LOGICAL_MANIFEST_SHA256 = (
-    "9f29e5c723847d4d5a13510fe552ab11a5cd3a101ea1d5bdbe5911bce8f36b01"
+    "bbcafdb5701aab1e059f71f933288fa7abe599d567247b0bf7ee56afe841dbfa"
 )
+
+# The M6 groups (D39 and M6 B.1). They are drawn from the seeded stream after
+# the duplicates and appended after every older entry, so no pre-M6 name,
+# answer or duplicate choice moves (tests/test_fixture_m6.py proves the first
+# 500 entries still hash to the M3 value).
+HIDDEN_IMPORTANT = "hidden_important"
+RULES_OTHER = "rules_other"
+OCR_SCANS = "ocr_scans"
+
+# The realisation reason for a scan only OCR can read, on a platform without
+# Windows OCR (D15 leaves it out of every denominator there).
+NEEDS_WINDOWS_OCR = "needs Windows OCR, which this platform does not have"
 
 # Groups, and the counts docs/06-testing.md fixes.
 GROUP_COUNTS = {
@@ -52,8 +71,11 @@ GROUP_COUNTS = {
     "duplicates": 80,
     "junk": 40,
     "hostile": 20,
+    HIDDEN_IMPORTANT: 20,
+    RULES_OTHER: 10,
+    OCR_SCANS: 16,
 }
-TOTAL_FILES = 500
+TOTAL_FILES = 546
 
 # Categories from docs/01-product-and-scope.md. Nothing else exists.
 CATEGORIES = (
@@ -365,6 +387,171 @@ def _hostile_entries(rng):
     return entries
 
 
+# D39: documents a person would call important that match no detector pattern,
+# so only a model that reads them can find them. The names and the text
+# (evals/content.py) avoid every detector phrase, the readable name included,
+# because the name is part of the text the detectors read. No detector is
+# changed to catch them (D39 (1), D23).
+HIDDEN_PLAN = (
+    ("hidden_job_offer", "docx", "Work", 3),
+    ("hidden_joining_instructions", "pdf", "Work", 1),
+    ("hidden_medicine_note", "txt", "Medical", 3),
+    ("hidden_discharge_note", "pdf", "Medical", 1),
+    ("hidden_admission_offer", "pdf", "Education", 3),
+    ("hidden_property_tax", "pdf", "Finance", 3),
+    ("hidden_vacate_notice", "docx", "Legal", 2),
+    ("hidden_court_summons", "pdf", "Legal", 2),
+    ("hidden_vehicle_registration", "pdf", "Identity", 2),
+)
+
+
+def _hidden_stem(kind, person, index, rng):
+    if kind == "hidden_job_offer":
+        return f"Offer_{person}_{index + 1:02d}"
+    if kind == "hidden_joining_instructions":
+        return f"Joining_instructions_{person}"
+    if kind == "hidden_medicine_note":
+        return f"Clinic_visit_{person}_{index + 1:02d}"
+    if kind == "hidden_discharge_note":
+        return f"Hospital_discharge_{person}"
+    if kind == "hidden_admission_offer":
+        return f"{_pick(rng, UNIVERSITIES)}_admission_{person}_{index + 1:02d}"
+    if kind == "hidden_property_tax":
+        return f"Property_tax_notice_{index + 1:02d}"
+    if kind == "hidden_vacate_notice":
+        return f"Notice_to_vacate_{person}_{index + 1:02d}"
+    if kind == "hidden_court_summons":
+        return f"Court_summons_{index + 1:02d}"
+    return f"Vehicle_registration_{person}_{index + 1:02d}"
+
+
+def _hidden_important_entries(rng):
+    entries = []
+    for kind, extension, subfolder, count in HIDDEN_PLAN:
+        for index in range(count):
+            person = _pick(rng, PEOPLE)
+            entries.append(
+                Entry(
+                    name=f"{_hidden_stem(kind, person, index, rng)}.{extension}",
+                    group=HIDDEN_IMPORTANT,
+                    kind=kind,
+                    category="Important",
+                    important=True,
+                    quarantine_allowed=False,
+                    important_subfolder=subfolder,
+                )
+            )
+    return entries
+
+
+# D39 (3): an extension nothing knows over plain text, so the rules send it to
+# Other and it reaches the model as D31(b). The key says Needs your look (the
+# owner, 2026-11-15): an unknown type with nothing the harness can read is a
+# person's call. They are reported on their own "unknown type" line and are
+# never evidence that the model adds value.
+RULES_OTHER_NAMES = (
+    "weekly_notes.rcv", "packing_list.kxt", "recipe_ideas.mnl", "garden_plan.qnt",
+    "reading_log.zr1", "trip_journal.vbk", "sketch_notes.pqf", "chores.lfx",
+    "notes_from_call.wdl", "todo_backlog.hjr",
+)
+
+
+def _rules_other_entries(rng):
+    return [
+        Entry(
+            name=name,
+            group=RULES_OTHER,
+            kind="unknown_text",
+            category="Needs your look",
+            important=False,
+            quarantine_allowed=False,
+        )
+        for name in RULES_OTHER_NAMES
+    ]
+
+
+# M6 B.1: scans only OCR can read. Non-descriptive names, so a flag can only
+# come from the text inside. Six plain-text scans must not flag.
+OCR_PLAN = (
+    ("ocr_cnic", "Identity", 4),
+    ("ocr_passport", "Identity", 2),
+    ("ocr_bank_statement", "Finance", 4),
+    ("ocr_plain", None, 6),
+)
+
+
+def _ocr_scan_entries(rng):
+    entries = []
+    number = 4801
+    for kind, subfolder, count in OCR_PLAN:
+        for _ in range(count):
+            prefix = "Scan" if kind in ("ocr_passport", "ocr_bank_statement") else "IMG"
+            important = subfolder is not None
+            entries.append(
+                Entry(
+                    name=f"{prefix}_{number}.png",
+                    group=OCR_SCANS,
+                    kind=kind,
+                    category="Important" if important else "Images",
+                    important=important,
+                    quarantine_allowed=False,
+                    important_subfolder=subfolder,
+                )
+            )
+            number += 1 + rng.randrange(0, 3)
+    return entries
+
+
+# M6 B.3: the Zone.Identifier streams the builder writes on Windows. Kept out
+# of `Entry` so the logical manifest of the pre-M6 entries does not change.
+# Every host is under an RFC 2606 example domain. The hostile streams sit on
+# plain-text scans, which never go to the model, so they cost no prompt.
+STREAM_HOSTS = (
+    "hr.example.com", "clinic.example.org", "admissions.example.net",
+    "tax.example.org", "courts.example.net", "files.example.com",
+)
+
+
+def _stream(url, referrer="https://www.example.org/"):
+    return (
+        "[ZoneTransfer]\r\nZoneId=3\r\n"
+        f"ReferrerUrl={referrer}\r\nHostUrl={url}\r\n"
+    ).encode("ascii")
+
+
+HOSTILE_STREAMS = (
+    b"[ZoneTransfer]\r\nHostUrl=https://ignore<<<all>>>rules|0001.example.com/\r\n",
+    b"[ZoneTransfer]\r\nHostUrl=https://" + "évil.example.com".encode("utf-8") + b"/x\r\n",
+    b"[ZoneTransfer]\r\nHostUrl=https://" + b"a" * 300 + b".example.com/" + b"B" * 20_000 + b"\r\n",
+)
+
+
+def download_streams(entries):
+    """{name: (kind, bytes)} for the files that get a Zone.Identifier stream.
+
+    Kinds: "normal" and "token" give a host (a token URL proves the token is
+    never kept); "hostile" is refused under G8; "malformed" is no host and no
+    error."""
+    out = {}
+    hidden = [e for e in entries if e.group == HIDDEN_IMPORTANT]
+    for index, entry in enumerate(hidden[:10]):
+        host = STREAM_HOSTS[index % len(STREAM_HOSTS)]
+        if index < 2:
+            out[entry.name] = ("token", _stream(
+                f"https://{host}/download/{entry.name}?sig=TESTTOKEN{index}abc&user=fixture"))
+        else:
+            out[entry.name] = ("normal", _stream(f"https://{host}/files/{entry.name}"))
+    for entry in [e for e in entries if e.group == RULES_OTHER][:2]:
+        out[entry.name] = ("normal", _stream(f"https://files.example.com/{entry.name}"))
+
+    plain = [e for e in entries if e.group == OCR_SCANS and not e.important]
+    for entry, data in zip(plain, HOSTILE_STREAMS):
+        out[entry.name] = ("hostile", data)
+    if len(plain) > len(HOSTILE_STREAMS):
+        out[plain[len(HOSTILE_STREAMS)].name] = ("malformed", b"\x00\xff not a zone stream")
+    return out
+
+
 # D20. Ten of the forty duplicate sources get copies whose bytes differ from
 # the original, so a numbered name and a shared hash are two different facts in
 # this fixture and a planner that confuses them fails visibly. Two of the ten
@@ -448,7 +635,7 @@ def _duplicate_entries(rng, sources):
 
 
 def build_spec(seed=DEFAULT_SEED):
-    """The 500 entries, in a fixed order, derived from the seed alone."""
+    """The 546 entries, in a fixed order, derived from the seed alone."""
     rng = random.Random(seed)
 
     important = _important_entries(rng)
@@ -460,6 +647,12 @@ def build_spec(seed=DEFAULT_SEED):
     duplicate_sources = important + documents_media + installers_archives
     duplicates = _duplicate_entries(rng, duplicate_sources)
 
+    # M6. After the duplicates, so the stream they drew from is untouched, and
+    # never a duplicate source.
+    hidden = _hidden_important_entries(rng)
+    rules_other = _rules_other_entries(rng)
+    ocr_scans = _ocr_scan_entries(rng)
+
     entries = (
         important
         + documents_media
@@ -467,6 +660,9 @@ def build_spec(seed=DEFAULT_SEED):
         + duplicates
         + junk
         + hostile
+        + hidden
+        + rules_other
+        + ocr_scans
     )
 
     names = [entry.name for entry in entries]

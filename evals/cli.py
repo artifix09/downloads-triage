@@ -58,7 +58,7 @@ from engine import (
     toolclient,
 )
 from engine.guards import g5
-from evals import builder, evidence, mock_models, oracle
+from evals import builder, evidence, mock_models, oracle, spec
 from executor import apply as apply_module
 from executor import recovery
 from executor import undo as undo_module
@@ -135,7 +135,7 @@ def cmd_build(args):
     print(f"answer key: {key_path}")
     print(f"before    : {before_path}")
     print(f"link target: {record['link_target']}")
-    print(f"created   : {created} of 500")
+    print(f"created   : {created} of {spec.TOTAL_FILES}")
     if skipped:
         print(f"skipped on {record['platform']}: {len(skipped)} -> {', '.join(skipped)}")
     return 0
@@ -158,7 +158,13 @@ def _scan_and_flag(conn, run_id, root):
     print(
         f"flagged  : {flags['flagged']} important"
         f" ({flags['from_content']} from contents,"
-        f" {flags['needs_ocr']} name only, needs OCR at M6)"
+        f" {flags['needs_ocr']} name only, not read by OCR)"
+    )
+    ocr_counts = flags["ocr"]
+    print(
+        f"ocr      : {ocr_counts['read']} image(s) read in {ocr_counts['seconds']} s"
+        f" of {ocr_counts['cap_seconds']} s; {ocr_counts['capped']} over the cap,"
+        f" {ocr_counts['too_large']} over the size limit, {ocr_counts['failed']} unreadable"
     )
     if summary["skipped"]:
         print(f"skipped  : {len(summary['skipped'])}")
@@ -404,6 +410,28 @@ def cmd_mock(args):
     return 0
 
 
+HIDDEN_GROUP = "hidden_important"
+
+
+def hidden_cut_check(key):
+    """D44: stop before the model call if the D34 cap cut a hidden-important
+    file. The answer key is the eval runner's; the engine never sees it, and
+    only receives this check."""
+    from evals.answer_key import answers_by_name
+
+    hidden = {name for name, row in answers_by_name(key).items()
+              if row.get("group") == HIDDEN_GROUP}
+
+    def check(left_out_names):
+        cut = sorted(hidden & set(left_out_names))
+        if not cut:
+            return None
+        return (f"the D34 cap cut {len(cut)} hidden important file(s): {', '.join(cut)};"
+                " ask the architect")
+
+    return check
+
+
 def cmd_model(args):
     """M5: the graph, end to end, with the local model or the good mock."""
     import time
@@ -420,11 +448,17 @@ def cmd_model(args):
         )
         model = None
     else:
+        key_path = Path(args.key) if args.key else answer_key_path_for(root)
+        if not key_path.is_file():
+            print(f"no answer key at {key_path}: the D44 check needs it; nothing was run")
+            return 2
+        batch_check = hidden_cut_check(load_answer_key(key_path))
         model = ollama_transport.OllamaModel(args.model, timeout=args.timeout)
         classifier = graph_module.BatchClassifier(
             model, name=args.model, digest=ollama_transport.model_digest(args.model)
         )
-    deps = graph_module.Deps(classifier=classifier)
+    deps = graph_module.Deps(classifier=classifier,
+                             batch_check=None if args.mock else batch_check)
 
     started = time.perf_counter()
     with resources.PeakMemory() as memory:
@@ -620,6 +654,8 @@ def main(argv=None):
     model_parser.add_argument("--run", default="run-1")
     model_parser.add_argument("--model", default="qwen3.5:4b")
     model_parser.add_argument("--timeout", type=float, default=600.0)
+    model_parser.add_argument("--key", default=None,
+                              help="the answer key, for D44's check (default: beside the root)")
     model_parser.add_argument("--mock", action="store_true",
                               help="the M4 good mock through the tool loop, as CI runs it")
     model_parser.set_defaults(func=cmd_model)

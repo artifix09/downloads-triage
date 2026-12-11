@@ -5,7 +5,9 @@ model's digest are journaled at the start of every run."
 
 A prompt file holds exactly the text the model is sent, with three named
 holes the harness fills: `{codes}` (the fact codes), `{warning}` (G8's
-once-only warning with this run's token, D35) and `{subfolders}`. Nothing
+once-only warning with this run's token, D35) and `{subfolders}`. From
+classify-v3 (D43) a fourth, `{categories}`, lists the category codes; it is
+always passed, and the older prompts simply do not use it. Nothing
 from a file name or a preview is ever put into a template: those go in the
 user message, inside the envelope.
 
@@ -46,4 +48,10 @@ def load(version):
     return Prompt(version=version, sha256=hashlib.sha256(raw).hexdigest(), template=text)
 
 
-CLASSIFY = load("classify-v1")
+# classify-v3 (D43, 2026-11-18): the answer in short keys with a short reason,
+# and the category codes; v1 and v2 are kept unchanged.
+# classify-v4 (D45, 2026-11-18): plain answer lines, id|code|subfolder|
+# confidence|reason, with one-letter codes; v1 to v3 are kept unchanged.
+# classify-v5 (D46, 2026-11-26): an I line must name its sub-folder, and a
+# second example shows one; v1 to v4 are kept unchanged.
+CLASSIFY = load("classify-v5")

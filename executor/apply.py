@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from engine import journal, store
+from engine import journal, stop as stop_module, store
 from executor import fault, operations
 
 APPROVAL_MISSING = "approval.missing"
@@ -58,6 +58,7 @@ def _empty_summary():
         "kept": [],
         "halted": False,
         "halt_reason": None,
+        "stopped": False,
     }
 
 
@@ -139,8 +140,29 @@ def _halt(conn, run_id, summary, reason, approval_id):
     return summary
 
 
-def apply_plan(conn, run_id, plan_id, root, *, skip_file_ids=()):
-    """Apply every line of an approved plan. Returns a summary."""
+RUN_STOPPED = "run_stopped"
+
+
+def _stop(conn, run_id, summary, completed, approval_id, should_stop):
+    """The person pressed Stop (M7 B.2): nothing more moves. What already
+    moved stays moved, and the graph offers Undo, as after a halt."""
+    reason = (f"the person pressed Stop after {completed} operation(s); what moved"
+              " stays moved and Undo is offered")
+    summary["halted"] = True
+    summary["stopped"] = True
+    summary["halt_reason"] = reason
+    stop_module.journal_request(conn, run_id, should_stop)
+    journal.append(conn, run_id, actor="executor", event=RUN_STOPPED,
+                   approval_id=approval_id, output_=reason)
+    store.set_run_status(conn, run_id, "stopped", finished_at=store.now())
+    return summary
+
+
+def apply_plan(conn, run_id, plan_id, root, *, skip_file_ids=(), should_stop=None):
+    """Apply every line of an approved plan. Returns a summary.
+
+    `should_stop`, when given, is asked before every line; once it answers
+    yes, nothing more is touched."""
     fault.announce(conn, run_id)
 
     approval = check_approval(conn, run_id, plan_id)
@@ -161,6 +183,8 @@ def apply_plan(conn, run_id, plan_id, root, *, skip_file_ids=()):
     consecutive_failures = 0
 
     for line in store.plan_lines(conn, plan_id):
+        if should_stop is not None and should_stop():
+            return _stop(conn, run_id, summary, completed, approval_id, should_stop)
         file_id = line["file_id"]
         if file_id in skip_file_ids:
             continue

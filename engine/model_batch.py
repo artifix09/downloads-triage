@@ -23,7 +23,7 @@ the events the graph journals.
 
 from __future__ import annotations
 
-import json
+import hashlib
 import math
 import re
 from dataclasses import dataclass, field
@@ -68,24 +68,46 @@ FACT_CODES = {
     "O": "the rules would file it under Other",
     "C": "its name and its first bytes disagree, shown as name>bytes in the type column",
     "d": "another file has exactly the same bytes",
+    "s": "the download host is known; it is shown after the name, inside the markers",
 }
 SIZE_BUCKETS = (("XS", 10_000), ("S", 100_000), ("M", 1_000_000), ("L", 10_000_000))
 
-SCHEMA = {
-    "type": "object",
-    "required": ["lines"],
-    "properties": {"lines": {"type": "array", "items": {
-        "type": "object",
-        "required": ["file_id", "category", "subfolder", "reason", "confidence"],
-        "properties": {
-            "file_id": {"type": "string"},
-            "category": {"type": "string", "enum": list(B_CATEGORIES)},
-            "subfolder": {"type": "string", "enum": list(SUBFOLDERS) + ["none"]},
-            "reason": {"type": "string"},
-            "confidence": {"type": "number"},
-        },
-    }}},
+# D43 then D45 (2026-11-18, from the architect): the answer is plain lines,
+# `id|code|sub-folder or -|confidence 0-100|reason`, one file per line. Under
+# D43's JSON a line cost 41 tokens, all of it keys and punctuation. The codes
+# are one letter; the harness maps each back to its full category.
+CATEGORY_CODES = {
+    "I": IMPORTANT,
+    "N": NEEDS_YOUR_LOOK,
+    "D": "Documents",
+    "P": "Images",
+    "V": "Video and Audio",
+    "S": "Installers",
+    "A": "Archives",
+    "O": "Other",
 }
+CODE_FOR = {category: code for code, category in CATEGORY_CODES.items()}
+# No category, recognised only so D30 can convert it and say so.
+QUARANTINE_CODE = "Q"
+REASON_WORDS = 8
+
+# D45's strict pattern for one answer line. Four digits; one capital letter;
+# a sub-folder of letters only, or "-"; a whole number; and a reason with no
+# "|" in it. Anything else is rejected whole, never repaired.
+ANSWER_LINE = re.compile(
+    r"^(?P<i>\d{4})\|(?P<c>[A-Z])\|(?P<s>[A-Za-z]+|-)\|(?P<p>\d{1,3})\|(?P<r>[^|]*)$"
+)
+EV_LINE_REJECTED = "model_line_rejected"
+
+
+@dataclass
+class Parsed:
+    """D45: the lines that matched, the ones that did not, and the cut."""
+
+    lines: list
+    rejected: list
+    cut_off: bool = False
+    dropped_partial: bool = False
 
 
 @dataclass
@@ -144,6 +166,8 @@ def _codes(row, scan_row, duplicated):
         code = "D"
     if scan_row["sha256"] and scan_row["sha256"] in duplicated:
         code += "d"
+    if scan_row["download_source"]:
+        code += "s"
     return code
 
 
@@ -169,7 +193,9 @@ def _preview(root, scan_row):
 
 def render(selection, scanned, root, token, *, preview_chars=PREVIEW_CHARS,
            preview_budget=PREVIEW_BUDGET):
-    """D34: one line per file, (a) files first, then (b), in plan order."""
+    """D34 and D44: one line per file, (b) files first, then (a), each in plan
+    order. A (b) line has no preview: its type is the question, and its name
+    is already on the line, so a preview would only repeat it."""
     from pathlib import Path
 
     root = Path(root)
@@ -181,13 +207,19 @@ def render(selection, scanned, root, token, *, preview_chars=PREVIEW_CHARS,
 
     batch = Batch(lines=[], ids=[])
     budget = preview_budget
-    for row in selection.set_a + selection.set_b:
+    b_ids = {row["file_id"] for row in selection.set_b}
+    for row in selection.set_b + selection.set_a:
         scan_row = scanned[row["file_id"]]
-        preview = _preview(root, scan_row)[: max(0, min(preview_chars, budget))]
+        if row["file_id"] in b_ids:
+            preview = ""
+        else:
+            preview = _preview(root, scan_row)[: max(0, min(preview_chars, budget))]
         budget -= len(preview)
         batch.preview_chars_used += len(preview)
         batch.previewed += bool(preview)
-        envelope, neutralised = g8.batch_field(scan_row["name"], preview, token)
+        envelope, neutralised = g8.batch_field(
+            scan_row["name"], preview, token, source=scan_row["download_source"]
+        )
         batch.neutralised += neutralised
         batch.lines.append(
             f"{short_id(row['file_id'])}|{_type_column(scan_row)}"
@@ -223,20 +255,62 @@ def cap(batch, max_tokens):
 def system_prompt(token, prompt=None):
     """The versioned prompt (engine/prompts), filled in for this run's token."""
     codes = "; ".join(f"{code} = {meaning}" for code, meaning in FACT_CODES.items())
+    categories = "; ".join(f"{code} = {category}" for code, category in CATEGORY_CODES.items())
     return (prompt or prompts.CLASSIFY).render(
-        codes=codes, warning=g8.batch_warning(token), subfolders=", ".join(SUBFOLDERS)
+        codes=codes, warning=g8.batch_warning(token), subfolders=", ".join(SUBFOLDERS),
+        categories=categories,
     )
 
 
-def parse(content):
-    """The model's lines, or an empty list and why."""
-    try:
-        lines = json.loads(content)["lines"]
-    except Exception as error:
-        return [], f"{type(error).__name__}"
-    if not isinstance(lines, list):
-        return [], "lines is not a list"
-    return [line for line in lines if isinstance(line, dict)], None
+def parse(content, *, done=True):
+    """D45: each answer line on its own, against the strict pattern.
+
+    A line that does not match is rejected and recorded by its sha256 and
+    length only: it is model output, which is untrusted, and the journal
+    must not become a place to plant text. Blank lines are skipped. If the
+    answer was cut off (`done` false) and does not end at a line break, its
+    last line is dropped even if it happens to match, because `85` cut short
+    reads as `8`.
+    """
+    # Split on any of the three line breaks, so a reason cannot hide one.
+    pieces = re.split(r"\r\n|\r|\n", str(content or ""))
+    dropped = False
+    if not done and pieces and pieces[-1].strip():
+        pieces = pieces[:-1]
+        dropped = True
+
+    lines, rejected = [], []
+    for number, piece in enumerate(pieces, start=1):
+        candidate = piece.strip()
+        if not candidate:
+            continue
+        match = ANSWER_LINE.match(candidate)
+        confidence = int(match["p"]) if match else None
+        if match is None or confidence > 100:
+            rejected.append({
+                "line": number,
+                "sha256": hashlib.sha256(piece.encode("utf-8", "replace")).hexdigest(),
+                "chars": len(piece),
+            })
+            continue
+        lines.append({
+            "i": match["i"],
+            "c": match["c"],
+            "s": "" if match["s"] == "-" else match["s"],
+            "p": confidence / 100,
+            "r": match["r"].strip(),
+        })
+    return Parsed(lines, rejected, cut_off=not done, dropped_partial=dropped)
+
+
+def rejected_events(parsed):
+    """One G4 event per rejected line, for `validate.journal_events`."""
+    return [
+        {"file_id": f"line-{item['line']}", "event": EV_LINE_REJECTED,
+         "detail": (f"does not match the D45 pattern; {item['chars']} characters,"
+                    f" sha256 {item['sha256'][:16]}")}
+        for item in parsed.rejected
+    ]
 
 
 def _normalise_id(value, known):
@@ -247,8 +321,23 @@ def _normalise_id(value, known):
 
 
 def _claim(reason):
-    body = re.sub(r"\s+", " ", str(reason or "")).strip()[:200]
+    """D43: the model's reason, cut to 8 words, kept as its claim."""
+    words = re.sub(r"\s+", " ", str(reason or "")).strip().split(" ")
+    body = " ".join(words[:REASON_WORDS])[:200]
     return f"model claim: {body}"
+
+
+def _category(code):
+    """D43/D45: a category code back to its full name, or None if it is not one.
+
+    "Q" is recognised only so D30 can convert it and say so; it is not a
+    category the model may give."""
+    if not isinstance(code, str):
+        return None
+    code = code.strip()
+    if code == QUARANTINE_CODE:
+        return rules_planner.QUARANTINE
+    return CATEGORY_CODES.get(code)
 
 
 def _confidence(value):
@@ -272,19 +361,20 @@ def merge(rows, selection, scanned, model_lines, left_out=(), *, floor=CONFIDENC
         events.append({"file_id": fid, "event": name, "detail": detail})
 
     for answer in model_lines:
-        fid = _normalise_id(answer.get("file_id"), known)
+        fid = _normalise_id(answer.get("i"), known)
         if fid is None:
-            event(str(answer.get("file_id"))[:40], EV_UNKNOWN_ID)
+            event(str(answer.get("i"))[:40], EV_UNKNOWN_ID)
             continue
         if fid in seen:
             event(fid, EV_DUPLICATE)
             continue
         seen.add(fid)
 
-        category = answer.get("category")
-        subfolder = answer.get("subfolder")
+        raw_code = answer.get("c")
+        category = _category(raw_code)
+        subfolder = answer.get("s")
         subfolder = None if subfolder in (None, "", "none") else subfolder
-        confidence = _confidence(answer.get("confidence"))
+        confidence = _confidence(answer.get("p"))
 
         if category == rules_planner.QUARANTINE or answer.get("action") == "quarantine":
             event(fid, EV_D30, "the model can never cause a quarantine")
@@ -292,7 +382,8 @@ def merge(rows, selection, scanned, model_lines, left_out=(), *, floor=CONFIDENC
 
         allowed = A_CATEGORIES if fid in a_set else B_CATEGORIES
         if category not in allowed:
-            event(fid, EV_NOT_UPGRADE if fid in a_set else EV_INVALID, str(category)[:40])
+            event(fid, EV_NOT_UPGRADE if fid in a_set else EV_INVALID,
+                  str(category if category is not None else raw_code)[:40])
             # Not placed: a (b) file stays "omitted" and goes to Needs your look.
             seen.discard(fid)
             continue
@@ -305,7 +396,7 @@ def merge(rows, selection, scanned, model_lines, left_out=(), *, floor=CONFIDENC
 
         line = rules_planner.line(
             scanned[fid], action="move", category=category, subfolder=subfolder,
-            rule_id=RULE_MODEL, reason=_claim(answer.get("reason")),
+            rule_id=RULE_MODEL, reason=_claim(answer.get("r")),
         )
         line["confidence"] = confidence
         checked = g6.apply(line, floor=floor)

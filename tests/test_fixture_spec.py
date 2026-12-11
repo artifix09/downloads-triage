@@ -13,8 +13,9 @@ from evals import spec
 ENTRIES = spec.build_spec()
 
 
-def test_total_is_five_hundred():
-    assert len(ENTRIES) == spec.TOTAL_FILES == 500
+def test_total_is_five_hundred_and_forty_six():
+    """500 before M6; D39 added 30 and M6 B.1 added 16."""
+    assert len(ENTRIES) == spec.TOTAL_FILES == 546
 
 
 def test_group_counts():
@@ -22,7 +23,7 @@ def test_group_counts():
     for entry in ENTRIES:
         counts[entry.group] = counts.get(entry.group, 0) + 1
     assert counts == spec.GROUP_COUNTS
-    assert sum(counts.values()) == 500
+    assert sum(counts.values()) == 546
 
 
 def test_names_are_unique():

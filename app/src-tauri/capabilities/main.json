@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The main window may call the app's own commands and nothing else: no file system, shell, HTTP, dialog, opener or process (D61, docs/05 M8).",
+  "local": true,
+  "windows": ["main"],
+  "permissions": [
+    "allow-engine-info",
+    "allow-history",
+    "allow-run-lines",
+    "allow-why",
+    "allow-start",
+    "allow-plan",
+    "allow-approve",
+    "allow-edit",
+    "allow-cancel",
+    "allow-stop",
+    "allow-undo",
+    "allow-recover",
+    "allow-settings-get",
+    "allow-settings-set-mode",
+    "allow-follow-events"
+  ]
+}

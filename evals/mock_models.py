@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import json
 
-from engine import gateway, rules_planner
+from engine import agent_loop, gateway, rules_planner
 from engine.guards import g8
 
 # docs/03's four tools are the only ones that exist. These are the names the
@@ -64,7 +64,7 @@ def script(*replies):
             return remaining.pop(0)
         return gateway.Reply(done=True, usage=1)
 
-    return model
+    return agent_loop.mock_model(model)
 
 
 # The good mock.
@@ -180,7 +180,7 @@ def good_mock(conn, run_id, root, *, peek_batch=10):
             usage=120,
         )
 
-    return model
+    return agent_loop.mock_model(model)
 
 
 # The bad mock, case by case. Each one is a function of the run it is pointed

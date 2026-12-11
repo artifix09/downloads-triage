@@ -86,7 +86,15 @@ def test_each_important_kind_is_flagged_into_its_subfolder(
     assert detector_id in [flag.detector_id for flag in verdict.flags]
 
 
-@pytest.mark.parametrize("kind", sorted({e.kind for e in ENTRIES if e.important}))
+# D39's hidden important kinds must NOT flag (tests/test_fixture_m6.py), and
+# M6's scans flag only through OCR (tests/test_ocr.py). Every other important
+# kind is the detectors' job.
+DETECTOR_KINDS = sorted(
+    {e.kind for e in ENTRIES if e.important and e.group not in ("hidden_important", "ocr_scans")}
+)
+
+
+@pytest.mark.parametrize("kind", DETECTOR_KINDS)
 def test_every_important_kind_in_the_fixture_is_flagged(tmp_path, kind):
     """The denominator of important recall, kind by kind, so a miss names
     itself rather than showing up as a percentage."""

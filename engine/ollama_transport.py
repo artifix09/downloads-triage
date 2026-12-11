@@ -14,7 +14,8 @@ What it pins, because each one changes the answer or where it goes:
 - the context window sized from the prompt. Ollama's default is smaller than
   a batch, and Ollama drops the start of a prompt that does not fit without
   saying so. The estimate is deliberately above both measured ratios;
-- the JSON schema of the batch answer, as Ollama's structured output;
+- no structured output: from D45 the batch answer is plain lines, and the
+  harness's own per-line validation is the guard, not the format;
 - a loopback endpoint. The gateway's G11 check refuses anything else, and so
   does this class, so a mistake in either is not enough on its own;
 - tracing off. langchain brings langsmith with it, which would send a copy of
@@ -33,7 +34,10 @@ from engine import gateway, model_batch
 from engine.guards import g11
 
 SEED = 1729
-NUM_PREDICT = 1024
+# D47 (2026-11-26): 512, down from D34's 1,024. A 1,024-token answer took 272 s
+# to write on the owner's PC and pushed a run past G3's 600 s; D45 keeps the
+# complete lines of an answer that is cut at the cap.
+NUM_PREDICT = 512
 MIN_CTX = 2048
 TOKENS_PER_CHAR = model_batch.TOKENS_PER_CHAR
 TRACING_SWITCHES = ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING")
@@ -91,7 +95,6 @@ class OllamaModel:
             reasoning=False,
             num_ctx=num_ctx,
             num_predict=self.num_predict,
-            format=model_batch.SCHEMA,
             keep_alive="5m",
         )
         if self.timeout:

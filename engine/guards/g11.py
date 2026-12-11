@@ -130,7 +130,7 @@ def check_payload(payload, *, policy_=None):
     return tuple(found)
 
 
-def check_outbound(messages, *, policy_=None):
+def check_outbound(messages, *, policy_=None, limit=None):
     r"""Everything in a model payload that may not be sent.
 
     A transcript is not a tool result, so it is judged differently. Two rules:
@@ -144,6 +144,9 @@ def check_outbound(messages, *, policy_=None):
     capped preview path is kept by `peek_file` and G3, upstream of here.
     """
     policy_ = policy_ or policy_module.DEFAULT
+    # `limit` is passed only by the mock-only tool loop (D38 addendum); every
+    # other payload, the real model's batch among them, gets `outbound_chars`.
+    limit = policy_.outbound_chars if limit is None else limit
 
     found = []
     size = 0
@@ -158,19 +161,19 @@ def check_outbound(messages, *, policy_=None):
         if isinstance(value, str):
             size += len(value)
 
-    if size > policy_.outbound_chars:
+    if size > limit:
         found.append(
             f"the payload is {size} characters, over the"
-            f" {policy_.outbound_chars} the token budget could pay for"
+            f" {limit} the token budget could pay for"
         )
 
     return tuple(found)
 
 
-def require_outbound(conn, run_id, destination, messages, *, policy_=None):
+def require_outbound(conn, run_id, destination, messages, *, policy_=None, limit=None):
     """Let a model request go, or journal the refusal and raise."""
     reason = check_destination(destination, policy_=policy_)
-    problems = () if reason else check_outbound(messages, policy_=policy_)
+    problems = () if reason else check_outbound(messages, policy_=policy_, limit=limit)
 
     if reason is None and not problems:
         return None

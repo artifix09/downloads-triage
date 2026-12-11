@@ -63,7 +63,7 @@ from engine.guards import g4, g5
 
 # What a preview says when the only thing that could read the file is OCR,
 # which arrives at M6 (the M4 brief, B.1).
-NEEDS_OCR = "needs OCR (M6)"
+NEEDS_OCR = "not read by OCR; the name only"
 
 # The scan fields the model is given. `source_relpath` is deliberately absent:
 # for a file in the root it is the name again, and the harness is what needs a
@@ -163,6 +163,7 @@ def _preview_one(session, scan_id):
         name=row["name"],
         extension_type=row["extension_type"],
         sniffed_type=row["sniffed_type"],
+        ocr_budget=session.ocr,
     )
     limit = session.policy.peek_chars
 
@@ -178,9 +179,9 @@ def _preview_one(session, scan_id):
             extension_type=row["extension_type"],
             sniffed_type=row["sniffed_type"],
         ),
-        # Both wait for M6. The fields exist because docs/03 lists them, and
-        # they are empty rather than guessed at.
-        "ocr_text": None,
+        # M6 B.1: an image read by Windows OCR, from the session's budget.
+        # The caption is not built; it stays empty rather than guessed at.
+        "ocr_text": extracted.text[:limit] if extracted.source == "ocr" else None,
         "caption": None,
         "needs_ocr": bool(extracted.needs_ocr),
         "note": NEEDS_OCR if extracted.needs_ocr else None,

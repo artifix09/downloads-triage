@@ -295,7 +295,9 @@ def test_each_attempt_is_given_only_the_time_that_is_left(data_dir, root):
 # D36 (4): an answer that cannot be parsed.
 
 
-@pytest.mark.parametrize("text", ["", "not json", '{"lines": 3}', "[]", '{"other": []}'])
+# D45: an empty answer is no longer unparseable (it is a model that changed
+# nothing; tests/test_d45.py), so it is not in this list.
+@pytest.mark.parametrize("text", ["not json", '{"lines": 3}', "[]", '{"other": []}'])
 def test_an_unparseable_answer_keeps_the_rule_plan(data_dir, root, text):
     model = FakeBatchModel(text=text)
     status = graph.start(data_dir, root, RUN, deps(model))
@@ -341,7 +343,7 @@ def test_the_prompt_version_and_model_digest_open_every_run(data_dir, root):
     assert prompts.CLASSIFY.sha256[:12] in header["output"]
     assert "fake-batch" in header["output"]
     assert "fake-digest" in header["output"]
-    assert "policy-2" in header["output"]
+    assert "policy-4" in header["output"]
 
 
 def test_the_journal_chain_holds_after_a_whole_run(data_dir, root):

@@ -216,11 +216,20 @@ def escape_untrusted(text, token):
     return body, count + n
 
 
-def batch_field(name, preview, token):
-    """A file's name and preview in one envelope, for one line of the batch."""
+def batch_field(name, preview, token, *, source=None):
+    """A file's name, download host and preview in one envelope, for one line
+    of the batch.
+
+    The host (M6 B.3) goes inside the envelope, never beside it: engine/zone.py
+    only lets a plain host name through, but whoever runs a site chooses its
+    name, so it is untrusted text like the name and the preview."""
     name_body, n1 = escape_untrusted(name, token)
     parts = [name_body]
     count = n1
+    if source:
+        source_body, n3 = escape_untrusted(source, token)
+        parts.append(f"from {source_body}")
+        count += n3
     if preview:
         preview_body, n2 = escape_untrusted(preview, token)
         parts.append(preview_body)

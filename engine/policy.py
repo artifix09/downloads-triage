@@ -15,14 +15,13 @@ is worth more if it also says which policy judged it.
 from `engine/scan.py`, which is the code that actually pages the scan. A policy
 with its own numbers could promise a page size the scan did not use.
 
-**The token budget is the one number docs/03 does not give.** G3 asks for "a
-token budget per run" and names no figure. 100,000 is the working default and
-the reasoning is this: a run is capped at 10 minutes, the local 4B model reads
-a scan summary of at most 5,000 rows and at most 60 previews of 2,000
-characters each, which is about 30,000 tokens of input, and ten minutes of its
-output on the machines docs/02 targets is about 36,000 more. 100,000 leaves
-room for three rounds of that and still stops a runaway loop. It is recorded as
-an open question in docs/07 and needs the owner's number.
+**The token budget is D38's 12,000** (2026-11-14, from the architect). docs/03
+names no figure. D25 set 100,000 as a reasoned default before any model had
+run. Measured real runs then used 7,114 to 7,545 tokens, and D34 caps a correct
+run at an 8,500-token prompt plus a 1,024-token answer. So 12,000 is the most a
+correct run can spend, with a margin. A budget far above any possible use
+guards nothing. G11's payload limit, `outbound_chars`, follows it at four
+characters to a token (the owner's answer at the M6 plan, 2026-11-14).
 """
 
 from __future__ import annotations
@@ -35,7 +34,12 @@ from engine import scan
 # means something a year later.
 # policy-2 (M5): G6's floor, G7's two thresholds and the model batch's limits
 # (D33, D34) joined the numbers a guard enforces.
-VERSION = "policy-2"
+# policy-3 (M6): D38 cut the token budget from 100,000 to 12,000, and G11's
+# outbound limit followed it from 400,000 to 48,000 characters for the real
+# model's batch; the mock-only tool loop keeps 400,000 (D38 addendum).
+# policy-4 (M6 B.1): Windows OCR's per-run time cap and per-image size limit
+# joined them.
+VERSION = "policy-4"
 
 
 @dataclass(frozen=True)
@@ -63,7 +67,7 @@ class Policy:
     # G3.
     tool_calls: int = 40
     run_seconds: int = 10 * 60
-    tokens: int = 100_000
+    tokens: int = 12_000  # D38
 
     # The tool table's own limits. They are budgets too, and G3 is the guard
     # that refuses a call for exceeding one.
@@ -79,8 +83,16 @@ class Policy:
     # Tied to the token budget rather than invented: four characters to a token
     # is the usual rough rate, so a transcript bigger than this could never be
     # paid for out of `tokens`, and is therefore a bug rather than a
-    # conversation. G11 refuses one.
-    outbound_chars: int = 100_000 * 4
+    # conversation. G11 refuses one. It follows D38 (the owner, 2026-11-14).
+    # This is the real model's limit: its one batch call (D36) is judged
+    # against it.
+    outbound_chars: int = 12_000 * 4
+    # The M4 tool loop's limit, for the CI mock models only (D38 addendum).
+    # Its transcript carries whole scan pages and measured 73,599 characters,
+    # so it keeps the M5 number. `engine/agent_loop.py` is the only reader, and
+    # it refuses to run any model that is not a mock, so the real model can
+    # never be judged against this.
+    tool_loop_outbound_chars: int = 100_000 * 4
     # G6 (docs/03): a line under 0.7 goes to Needs your look.
     confidence_floor: float = 0.7
     # G7 (docs/03): quarantining more than 30% of files, or more than 2 GB,
@@ -92,6 +104,14 @@ class Policy:
     model_prompt_tokens: int = 8_500
     preview_chars: int = 120
     preview_budget: int = 24_000
+
+    # M6 B.1: Windows OCR. A run's OCR time cap, proposed from a measurement
+    # on the owner's PC (2026-11-18): the fixture's 128 and 132 images took
+    # 1.57 s and 1.61 s; a 4000x3000 photo 0.33-0.41 s and a 6000x4500 photo
+    # 0.74-0.87 s, so 60 s covers about 70 to 150 full-size photos. Images
+    # past it, or over the size limit, keep the M3 name-only check.
+    ocr_seconds: int = 60
+    ocr_image_bytes: int = 10_000_000
 
     # Not ours: see the module docstring.
     scan_page_size: int = scan.SCAN_PAGE_SIZE

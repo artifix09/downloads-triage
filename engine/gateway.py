@@ -56,6 +56,14 @@ MODEL_DOWN = "model_down"
 RETRY_SECONDS = 5.0
 
 
+class StopRequested(Exception):
+    """The person pressed Stop while the model was being asked (M7 B.2).
+
+    Not a failure of the model, so it is never retried and never journaled as
+    "model down": the caller journals the stop itself.
+    """
+
+
 class ModelDown(Exception):
     """The model could not be reached twice. The run stops, having changed nothing."""
 
@@ -76,10 +84,15 @@ class Reply:
     done: bool = False
 
 
-def ask(session, payload, *, model, endpoint=LOCAL_ENDPOINT, sleep=None):
-    """Put one payload to a model. Returns its `Reply`."""
+def ask(session, payload, *, model, endpoint=LOCAL_ENDPOINT, sleep=None, outbound_chars=None):
+    """Put one payload to a model. Returns its `Reply`.
+
+    `outbound_chars` is G11's size limit for this payload. Only the mock-only
+    tool loop passes one (D38 addendum); left out, G11 uses the policy's
+    `outbound_chars`, which is the real model's limit."""
     g11.require_outbound(
-        session.conn, session.run_id, endpoint, payload, policy_=session.policy
+        session.conn, session.run_id, endpoint, payload, policy_=session.policy,
+        limit=outbound_chars,
     )
 
     sleep = sleep if sleep is not None else time.sleep
@@ -108,6 +121,8 @@ def ask(session, payload, *, model, endpoint=LOCAL_ENDPOINT, sleep=None):
 def _asked_once_or_twice(session, payload, model, sleep):
     try:
         return model(payload)
+    except StopRequested:
+        raise
     except Exception as first:  # noqa: BLE001 - every failure is "down" here
         journal.append(
             session.conn,

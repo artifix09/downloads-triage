@@ -20,21 +20,35 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from engine import detectors, journal, store
+from engine import detectors, journal, ocr, store
+from engine import policy as policy_module
 
 DETECTOR_FLAGGED = "detector_flagged"
 DETECTOR_FAILED = "detector_failed"
+# M6 B.1: an image left when the run's OCR time was spent, and the run's OCR
+# counts. Scan ids and counts only, never text.
+OCR_CAPPED = "ocr_capped"
+OCR_FINISHED = "ocr_finished"
 
 GUARD_ID = "G5"
 
 
-def flag_scan(conn, run_id, root):
-    """Inspect every scanned file and record its flags. Returns a summary."""
+def flag_scan(conn, run_id, root, *, policy_=None):
+    """Inspect every scanned file and record its flags. Returns a summary.
+
+    One OCR budget per run (M6 B.1): `policy.ocr_seconds` of Windows OCR and
+    images up to `policy.ocr_image_bytes`. An image past either keeps the M3
+    name-only check; one left when the time is spent is journaled as
+    `ocr_capped`, and the run's counts as `ocr_finished`.
+    """
     root = Path(root)
+    policy_ = policy_ or policy_module.DEFAULT
+    budget = ocr.Budget(seconds=policy_.ocr_seconds, max_bytes=policy_.ocr_image_bytes)
 
     flagged = []
     needs_ocr = []
     failures = []
+    capped_before = 0
 
     for row in store.scan_files(conn, run_id):
         if row["link_kind"] is not None:
@@ -45,7 +59,17 @@ def flag_scan(conn, run_id, root):
             name=row["name"],
             extension_type=row["extension_type"],
             sniffed_type=row["sniffed_type"],
+            ocr_budget=budget,
         )
+
+        if budget.capped > capped_before:
+            capped_before = budget.capped
+            journal.append(
+                conn, run_id, actor="guard", event=OCR_CAPPED,
+                input_=row["scan_id"],
+                output_=f"over the {policy_.ocr_seconds} s OCR cap; name-only check",
+                rule_or_guard_id=GUARD_ID, path_before=row["name"],
+            )
 
         if verdict.error is not None:
             failures.append({"scan_id": row["scan_id"], "error": verdict.error})
@@ -82,12 +106,26 @@ def flag_scan(conn, run_id, root):
             # line is the thing a person reads.
             output_=(
                 f"{', '.join(verdict.detector_ids)} -> Important/{verdict.subfolder}"
-                + (" (from the name only; needs OCR at M6)" if verdict.needs_ocr else "")
+                + (" (from the name only; not read by OCR)" if verdict.needs_ocr else "")
             ),
             path_before=row["name"],
         )
 
+    counts = budget.summary()
+    if any(counts[k] for k in ("read", "capped", "too_large", "failed", "unavailable")):
+        journal.append(
+            conn, run_id, actor="guard", event=OCR_FINISHED,
+            rule_or_guard_id=GUARD_ID,
+            output_=(
+                f"{counts['read']} image(s) read in {counts['seconds']} s of"
+                f" {counts['cap_seconds']} s; {counts['capped']} over the cap,"
+                f" {counts['too_large']} over the size limit,"
+                f" {counts['failed']} unreadable, {counts['unavailable']} with no OCR here"
+            ),
+        )
+
     return {
+        "ocr": counts,
         "flagged": len(flagged),
         "needs_ocr": len(needs_ocr),
         "from_content": len(flagged) - len(needs_ocr),

@@ -294,10 +294,16 @@ def flags_for_text(body):
     return flags
 
 
-def inspect(path, *, name=None, extension_type=None, sniffed_type=None):
-    """Read one file's text and run every detector over it."""
+def inspect(path, *, name=None, extension_type=None, sniffed_type=None,
+            ocr_budget=None):
+    """Read one file's text and run every detector over it.
+
+    `ocr_budget` (M6 B.1) lets an image be read by Windows OCR; see
+    `engine.text.extract`.
+    """
     extracted = text_module.extract(
-        path, name=name, extension_type=extension_type, sniffed_type=sniffed_type
+        path, name=name, extension_type=extension_type, sniffed_type=sniffed_type,
+        ocr_budget=ocr_budget,
     )
     flags = flags_for_text(extracted.text)
 

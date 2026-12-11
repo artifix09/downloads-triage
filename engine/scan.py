@@ -56,7 +56,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from engine import filetype, hashing, journal, layout, paths, store
+from engine import filetype, hashing, journal, layout, paths, store, zone
 
 # docs/03: 200 files per page, 5,000 per run.
 SCAN_PAGE_SIZE = 200
@@ -76,6 +76,12 @@ SCAN_CAPPED = "scan_capped"
 
 FRESH = "modified in the last 10 minutes"
 FRESH_PARTIAL = "a partial download modified in the last 24 hours (D19)"
+# M6 B.2: another program holds the file open, so it cannot be read or hashed.
+IN_USE = "in use, skipped"
+
+# Windows ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION: another program has
+# the file. Access denied (5) is a different thing and is not called "in use".
+_IN_USE_WINERRORS = frozenset({32, 33})
 
 LINK_NOT_FOLLOWED = "a link is listed and never followed"
 
@@ -161,6 +167,7 @@ def scan(conn, run_id, root, *, now=None, page_size=SCAN_PAGE_SIZE, cap=SCAN_CAP
 
     stored = []
     skipped = []
+    refused_sources = []
     capped = False
 
     for name, is_link in candidates:
@@ -176,7 +183,7 @@ def scan(conn, run_id, root, *, now=None, page_size=SCAN_PAGE_SIZE, cap=SCAN_CAP
         try:
             stat = os.stat(str(path))
         except OSError as error:
-            skipped.append({"name": name, "reason": f"{type(error).__name__}: {error}"})
+            skipped.append({"name": name, "reason": unreadable_reason(error, path)})
             continue
 
         reason = _skip_reason(name, stat.st_mtime, now)
@@ -184,7 +191,22 @@ def scan(conn, run_id, root, *, now=None, page_size=SCAN_PAGE_SIZE, cap=SCAN_CAP
             skipped.append({"name": name, "reason": reason})
             continue
 
-        stored.append(_file_row(root, name, stat))
+        # The file is opened to sniff and hash it. A file another program holds
+        # open cannot be read, and before M6 that raised out of the hasher and
+        # stopped the whole scan. One file someone has open must not stop the
+        # tidy of everything else: it is skipped, listed and journaled.
+        try:
+            row = _file_row(root, name, stat)
+        except OSError as error:
+            skipped.append({"name": name, "reason": unreadable_reason(error, path)})
+            continue
+        # M6 B.3: the host the file was downloaded from, read-only from its
+        # Zone.Identifier stream. Only the host is kept, never the URL.
+        source = zone.read(path)
+        row["download_source"] = source.host
+        if source.status == zone.HOSTILE:
+            refused_sources.append(len(stored))
+        stored.append(row)
 
     for item in skipped:
         journal.append(
@@ -199,6 +221,16 @@ def scan(conn, run_id, root, *, now=None, page_size=SCAN_PAGE_SIZE, cap=SCAN_CAP
             f"scan-{index + 1:04d}",
             index // page_size + 1,
             **row,
+        )
+
+    for index in refused_sources:
+        # G8: the stream is untrusted data. Nothing from it is journaled, not
+        # even the refused host: the entry says only that it was refused.
+        journal.append(
+            conn, run_id, actor="guard", event=zone.SOURCE_REFUSED,
+            input_=f"scan-{index + 1:04d}",
+            output_="the download-source stream did not hold a plain host name; nothing from it was kept",
+            rule_or_guard_id="G8",
         )
 
     if capped:
@@ -289,6 +321,65 @@ def _link_row(root, name):
     }
 
 
+def unreadable_reason(error, path=None):
+    """Why a file could not be looked at, in the words the journal keeps.
+
+    Only a sharing or lock violation is "in use"; anything else says what it
+    was, so a reviewer can tell a busy file from a broken one. The reason never
+    carries the full path: the journal entry already names the file.
+
+    Python's `open` and `read` report both violations as a plain errno 13 and
+    drop the Windows code, so on Windows a PermissionError is asked about once
+    more, read-only, to find out which it was (`_windows_read_error`)."""
+    code = getattr(error, "winerror", None)
+    if code is None and path is not None and isinstance(error, PermissionError):
+        code = _windows_read_error(path)
+    if code in _IN_USE_WINERRORS:
+        return IN_USE
+    return f"unreadable: {type(error).__name__}: {error.strerror or error}"
+
+
+def _windows_read_error(path):
+    """The Windows error code for reading the file, or None.
+
+    Opens with read access only and full sharing, so it cannot itself get in
+    the way of the program that has the file, then reads one byte to meet a
+    byte-range lock. Never writes. None off Windows or when the read works."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel32.ReadFile.argtypes = [
+        wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+    ]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    generic_read, open_existing = 0x80000000, 3
+    share_all = 0x1 | 0x2 | 0x4  # read, write, delete
+    invalid = wintypes.HANDLE(-1).value
+
+    handle = kernel32.CreateFileW(str(path), generic_read, share_all, None,
+                                  open_existing, 0, None)
+    if handle in (None, invalid):
+        return ctypes.get_last_error()
+    try:
+        buffer = ctypes.create_string_buffer(1)
+        read = wintypes.DWORD(0)
+        if not kernel32.ReadFile(handle, buffer, 1, ctypes.byref(read), None):
+            return ctypes.get_last_error()
+        return None
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _file_row(root, name, stat):
     path = Path(root) / name
     extension = filetype.extension_type(name)
@@ -305,8 +396,7 @@ def _file_row(root, name, stat):
         "modified_at": _iso(stat.st_mtime),
         "sha256": hashing.sha256_of_file(path),
         "link_kind": None,
-        # M6 reads the download source from Windows metadata. The column is
-        # here now because docs/03 lists it in the tool's output.
+        # Filled in by `scan` from the Zone.Identifier stream (engine/zone.py).
         "download_source": None,
         "skip_reason": None,
     }

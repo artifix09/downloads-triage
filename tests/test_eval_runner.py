@@ -44,7 +44,7 @@ def _perfect_plan(key):
 
 def test_baseline_covers_every_file():
     lines = plan_everything_to_other(KEY)
-    assert len(lines) == 500
+    assert len(lines) == 546
 
 
 def test_baseline_scorecard_fails_important_recall():
@@ -110,7 +110,10 @@ def test_a_perfect_plan_surfaces_every_important_file_including_duplicates():
     result = score_plan(_perfect_plan(KEY), KEY)
     measures = {m.name: m for m in result["measures"]}
     assert measures["Important files kept and surfaced"].value == 1.0
-    assert result["counts"]["important_files"] == 80
+    # 80 before M6, plus M6's 10 important scans. D39's 20 hidden important
+    # files are on their own row and out of this denominator.
+    assert result["counts"]["important_files"] == 90
+    assert result["counts"]["hidden_important"] == 20
 
 
 # Quarantining an important file is called out, not averaged away.
@@ -229,3 +232,12 @@ def test_confidence_outside_the_range_is_refused():
 
 def test_the_baseline_plan_is_schema_valid():
     assert g4.check(plan_everything_to_other(KEY)) == ()
+
+
+def test_the_build_summary_counts_against_the_fixtures_real_size(capsys, temp_area):
+    """The builder's summary said "of 500" after M6 made the fixture 546."""
+    from evals import cli, spec
+
+    cli.main(["build", "--out", str(temp_area / "fx"), "--seed", str(spec.DEFAULT_SEED)])
+
+    assert f" of {spec.TOTAL_FILES}" in capsys.readouterr().out
